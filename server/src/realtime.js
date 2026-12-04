@@ -1,4 +1,4 @@
-const { createAdminClient } = require('@supabase/server/core');
+const { createClient } = require('@supabase/supabase-js');
 const { isSupabaseStorageConfigured } = require('./supabaseStorage');
 
 const REALTIME_TABLES = [
@@ -37,7 +37,16 @@ function createRealtimeHub(db) {
     }
 
     try {
-      supabaseClient = createAdminClient();
+      supabaseClient = createClient(
+        String(process.env.SUPABASE_URL || '').trim(),
+        String(process.env.SUPABASE_SECRET_KEY || '').trim(),
+        {
+          auth: {
+            persistSession: false,
+            autoRefreshToken: false,
+          },
+        }
+      );
       const channel = supabaseClient.channel('smbs-all-tables');
 
       for (const table of REALTIME_TABLES) {

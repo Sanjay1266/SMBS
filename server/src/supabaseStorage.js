@@ -1,5 +1,5 @@
 const crypto = require('node:crypto');
-const { createAdminClient } = require('@supabase/server/core');
+const { createClient } = require('@supabase/supabase-js');
 
 const BUCKET_NAME = 'product-images';
 
@@ -7,6 +7,19 @@ function isSupabaseStorageConfigured() {
   const url = String(process.env.SUPABASE_URL || '').trim();
   const secret = String(process.env.SUPABASE_SECRET_KEY || '').trim();
   return Boolean(url && secret && !secret.includes('•'));
+}
+
+function createSupabaseAdmin() {
+  return createClient(
+    String(process.env.SUPABASE_URL || '').trim(),
+    String(process.env.SUPABASE_SECRET_KEY || '').trim(),
+    {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    }
+  );
 }
 
 async function uploadProductImage({ filename, contentType, dataBase64 }) {
@@ -18,7 +31,7 @@ async function uploadProductImage({ filename, contentType, dataBase64 }) {
     throw err;
   }
 
-  const supabaseAdmin = createAdminClient();
+  const supabaseAdmin = createSupabaseAdmin();
   const { data: buckets } = await supabaseAdmin.storage.listBuckets();
   if (!buckets?.some((b) => b.name === BUCKET_NAME)) {
     await supabaseAdmin.storage.createBucket(BUCKET_NAME, { public: true });
