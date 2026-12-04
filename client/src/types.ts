@@ -1,0 +1,149 @@
+export type ProductCategory =
+  | 'Pesticide'
+  | 'Insecticide'
+  | 'Fertilizer'
+  | 'Herbicide'
+  | 'Fungicide'
+  | 'Seeds'
+  | 'Other';
+
+export type PaymentMethod = 'CASH' | 'GPAY' | 'CREDIT' | 'PARTIAL_CASH' | 'PARTIAL_GPAY';
+
+export interface AdminUser {
+  id: number;
+  username: string;
+  displayName: string;
+}
+
+export interface ShopSettings {
+  id: number;
+  shop_name: string;
+  tagline: string;
+  address: string;
+  phone: string;
+  gstin: string;
+  updated_at: string;
+}
+
+export interface Product {
+  id: number;
+  name: string;
+  category: ProductCategory;
+  brand: string;
+  sku: string;
+  unit: string;
+  pack_size: string;
+  batch_no: string;
+  expiry_date: string;
+  cost_price: number;
+  selling_price: number;
+  stock_qty: number;
+  low_stock_threshold: number;
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StockMovement {
+  id: number;
+  product_id: number;
+  product_name?: string;
+  category?: string;
+  unit?: string;
+  movement_type: 'IN' | 'OUT' | 'ADJUSTMENT';
+  qty_change: number;
+  qty_after: number;
+  unit_cost: number;
+  reference_type: string;
+  reference_id: number | null;
+  supplier_or_note: string;
+  created_at: string;
+}
+
+export interface Customer {
+  id: number;
+  name: string;
+  phone: string;
+  address: string;
+  notes: string;
+  balance_due: number;
+  total_purchased: number;
+  total_paid: number;
+  last_purchase_at: string | null;
+  created_at: string;
+  updated_at: string;
+  last_sale_id?: number | null;
+  last_invoice_no?: string | null;
+  last_sale_total?: number | null;
+  last_items_summary?: string | null;
+}
+
+export interface SaleItem {
+  id: number;
+  sale_id: number;
+  product_id: number;
+  product_name: string;
+  unit: string;
+  qty: number;
+  fixed_price: number;
+  sold_price: number;
+  line_total: number;
+}
+
+export interface Sale {
+  id: number;
+  invoice_no: string;
+  customer_id: number | null;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  customer_address?: string | null;
+  customer_balance_due?: number | null;
+  subtotal: number;
+  discount_amount: number;
+  total_amount: number;
+  payment_method: PaymentMethod;
+  cash_paid: number;
+  gpay_paid: number;
+  paid_amount: number;
+  credit_amount: number;
+  notes: string;
+  created_at: string;
+  items?: SaleItem[];
+}
+
+export interface CustomerPayment {
+  id: number;
+  customer_id: number;
+  sale_id: number | null;
+  amount: number;
+  payment_method: 'CASH' | 'GPAY';
+  is_full_settlement: number;
+  note: string;
+  created_at: string;
+}
+
+export interface DashboardData {
+  today: {
+    bill_count: number;
+    total_sales: number;
+    cash_collected: number;
+    gpay_collected: number;
+    credit_given: number;
+    cash_settled: number;
+    gpay_settled: number;
+    total_settled: number;
+  };
+  overview: {
+    active_products: number;
+    inventory_cost_value: number;
+    inventory_retail_value: number;
+    low_stock_count: number;
+    total_customers: number;
+    customers_with_balance: number;
+    total_outstanding_balance: number;
+  };
+  lowStockProducts: Product[];
+  expiringSoon: Product[];
+  topDebtors: Customer[];
+  recentSales: Sale[];
+}

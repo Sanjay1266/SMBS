@@ -1,0 +1,198 @@
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+
+process.env.SMBS_SEED_DEMO = '0';
+delete process.env.SMBS_ADMIN_USER;
+delete process.env.SMBS_ADMIN_PASS;
+
+const { createDatabase } = require('../src/db');
+const { createApp } = require('../src/app');
+
+let server;
+let baseUrl;
+let db;
+let cookieHeader = '';
+
+async function api(path, options = {}) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+      ...(options.headers || {}),
+    },
+  });
+  const setCookie = res.headers.get('set-cookie');
+  if (setCookie) {
+    cookieHeader = setCookie.split(';')[0];
+  }
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  return { status: res.status, data };
+}
+
+describe('SMBS Agro-Shop Full-Stack API', () => {
+  before(async () => {
+    db = createDatabase(':memory:');
+    const app = createApp(db);
+    server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  after(async () => {
+    if (server) {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    if (db) db.close();
+  });
+
+  it('blocks unauthenticated access, completes first-time admin setup, and logs in admin', async () => {
+    const unauth = await api('/api/products');
+    assert.equal(unauth.status, 401);
+
+    const statusBefore = await api('/api/auth/status');
+    assert.equal(statusBefore.status, 200);
+    assert.equal(statusBefore.data.needsSetup, true);
+
+    const setup = await api('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: 'shopadmin',
+        displayName: 'Owner',
+        password: 'test-password-123',
+      }),
+    });
+    assert.equal(setup.status, 201);
+    assert.equal(setup.data.admin.username, 'shopadmin');
+
+    // Second setup attempt must be forbidden once an admin exists
+    const setupAgain = await api('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'attacker', password: 'password123' }),
+    });
+    assert.equal(setupAgain.status, 403);
+
+    const badLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'shopadmin', password: 'wrong' }),
+    });
+    assert.equal(badLogin.status, 401);
+
+    const login = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'shopadmin', password: 'test-password-123' }),
+    });
+    assert.equal(login.status, 200);
+    assert.equal(login.data.admin.username, 'shopadmin');
+  });
+
+  it('creates products, records stock-in, creates customer, bills with edited price & credit, and settles in single attempt', async () => {
+    // 1. Create a Pesticide product with fixed selling price 500 and initial stock 10
+    const prodRes = await api('/api/products', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Neem Guard 1L',
+        category: 'Pesticide',
+        brand: 'AgroPure',
+        unit: 'Litre',
+        pack_size: '1L',
+        cost_price: 400,
+        selling_price: 500,
+        stock_qty: 10,
+        low_stock_threshold: 3,
+      }),
+    });
+    assert.equal(prodRes.status, 201);
+    const product = prodRes.data.product;
+    assert.equal(product.selling_price, 500);
+    assert.equal(product.stock_qty, 10);
+
+    // 2. Stock-In +5 units
+    const stockIn = await api(`/api/products/${product.id}/stock`, {
+      method: 'POST',
+      body: JSON.stringify({
+        movement_type: 'IN',
+        quantity: 5,
+        unit_cost: 410,
+        note: 'Supplier batch #44',
+      }),
+    });
+    assert.equal(stockIn.status, 200);
+    assert.equal(stockIn.data.product.stock_qty, 15);
+
+    // 3. Create customer with name, phone, address
+    const custRes = await api('/api/customers', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Mahesh Yadav',
+        phone: '9988776655',
+        address: 'Village Greenbelt, Plot 7',
+      }),
+    });
+    assert.equal(custRes.status, 201);
+    const customer = custRes.data.customer;
+
+    // 4. Credit sale (not paid now) with edited unit price 480 instead of fixed 500, qty 2 => 960
+    const creditSale = await api('/api/sales', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        payment_method: 'CREDIT',
+        items: [{ product_id: product.id, qty: 2, sold_price: 480 }],
+      }),
+    });
+    assert.equal(creditSale.status, 201);
+    assert.equal(creditSale.data.sale.total_amount, 960);
+    assert.equal(creditSale.data.sale.credit_amount, 960);
+    assert.equal(creditSale.data.sale.items[0].fixed_price, 500);
+    assert.equal(creditSale.data.sale.items[0].sold_price, 480);
+
+    // Verify stock automatically dropped from 15 to 13
+    const prodCheck1 = await api('/api/products');
+    assert.equal(prodCheck1.data.products[0].stock_qty, 13);
+
+    // 5. Partial GPay sale: qty 1 at fixed price 500, paid 200 via GPAY, remaining 300 added to balance
+    const partialSale = await api('/api/sales', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        payment_method: 'PARTIAL_GPAY',
+        paid_amount: 200,
+        items: [{ product_id: product.id, qty: 1 }],
+      }),
+    });
+    assert.equal(partialSale.status, 201);
+    assert.equal(partialSale.data.sale.gpay_paid, 200);
+    assert.equal(partialSale.data.sale.credit_amount, 300);
+
+    // 6. Inspect customer detail: last purchase and total balance (960 + 300 = 1260)
+    const detail = await api(`/api/customers/${customer.id}`);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.data.customer.balance_due, 1260);
+    assert.equal(detail.data.lastPurchase.id, partialSale.data.sale.id);
+    assert.equal(detail.data.lastPurchase.items[0].product_name, 'Neem Guard 1L');
+
+    // 7. Single-stretch full settlement via CASH
+    const settle = await api(`/api/customers/${customer.id}/pay`, {
+      method: 'POST',
+      body: JSON.stringify({
+        payment_method: 'CASH',
+        settle_full: true,
+      }),
+    });
+    assert.equal(settle.status, 200);
+    assert.equal(settle.data.customer.balance_due, 0);
+    assert.equal(settle.data.payment.amount, 1260);
+    assert.equal(settle.data.payment.is_full_settlement, 1);
+
+    // 8. Verify dashboard totals
+    const dash = await api('/api/dashboard');
+    assert.equal(dash.status, 200);
+    assert.equal(dash.data.overview.total_outstanding_balance, 0);
+    assert.equal(dash.data.today.gpay_collected, 200);
+    assert.equal(dash.data.today.cash_settled, 1260);
+  });
+});

@@ -1,0 +1,679 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  Banknote,
+  CheckCircle2,
+  Edit3,
+  MapPin,
+  Phone,
+  Receipt,
+  Search,
+  ShoppingBag,
+  Smartphone,
+  UserPlus,
+  Wallet,
+} from 'lucide-react';
+import { apiFetch, formatCurrency, formatDateTime, paymentMethodLabel } from '../api';
+import type { Customer, CustomerPayment, Sale, ShopSettings } from '../types';
+import { InvoiceModal } from './InvoiceModal';
+
+interface CustomerDetailResponse {
+  customer: Customer;
+  lastPurchase: Sale | null;
+  sales: Sale[];
+  payments: CustomerPayment[];
+}
+
+interface CustomersViewProps {
+  initialCustomerId?: number | null;
+  settings: ShopSettings | null;
+}
+
+export function CustomersView({ initialCustomerId, settings }: CustomersViewProps) {
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [search, setSearch] = useState('');
+  const [onlyWithBalance, setOnlyWithBalance] = useState(false);
+  const [selectedId, setSelectedId] = useState<number | null>(initialCustomerId || null);
+  const [detail, setDetail] = useState<CustomerDetailResponse | null>(null);
+  const [loadingList, setLoadingList] = useState(true);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+
+  // Create / Edit Customer Modal
+  const [showCustModal, setShowCustModal] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+  const [custForm, setCustForm] = useState({ name: '', phone: '', address: '', notes: '' });
+
+  // Custom partial payment toggle (optional, single-stretch full settlement is primary)
+  const [showCustomPay, setShowCustomPay] = useState(false);
+  const [customAmount, setCustomAmount] = useState('');
+  const [payNote, setPayNote] = useState('');
+  const [settling, setSettling] = useState(false);
+
+  const [invoiceSale, setInvoiceSale] = useState<Sale | null>(null);
+
+  async function loadCustomers() {
+    setLoadingList(true);
+    try {
+      const params = new URLSearchParams();
+      if (search.trim()) params.set('search', search.trim());
+      if (onlyWithBalance) params.set('onlyWithBalance', '1');
+      const res = await apiFetch<{ customers: Customer[] }>(`/api/customers?${params.toString()}`);
+      setCustomers(res.customers);
+      if (res.customers.length > 0 && !selectedId) {
+        setSelectedId(res.customers[0].id);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load customers');
+    } finally {
+      setLoadingList(false);
+    }
+  }
+
+  async function loadDetail(id: number) {
+    setLoadingDetail(true);
+    try {
+      const res = await apiFetch<CustomerDetailResponse>(`/api/customers/${id}`);
+      setDetail(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load customer ledger');
+    } finally {
+      setLoadingDetail(false);
+    }
+  }
+
+  useEffect(() => {
+    loadCustomers();
+  }, [onlyWithBalance]);
+
+  useEffect(() => {
+    if (initialCustomerId) setSelectedId(initialCustomerId);
+  }, [initialCustomerId]);
+
+  useEffect(() => {
+    if (selectedId) {
+      loadDetail(selectedId);
+    } else {
+      setDetail(null);
+    }
+  }, [selectedId]);
+
+  function openAddModal() {
+    setEditingCustomer(null);
+    setCustForm({ name: '', phone: '', address: '', notes: '' });
+    setShowCustModal(true);
+  }
+
+  function openEditModal(c: Customer) {
+    setEditingCustomer(c);
+    setCustForm({
+      name: c.name,
+      phone: c.phone,
+      address: c.address,
+      notes: c.notes,
+    });
+    setShowCustModal(true);
+  }
+
+  async function handleSaveCustomer(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    try {
+      if (editingCustomer) {
+        await apiFetch(`/api/customers/${editingCustomer.id}`, {
+          method: 'PUT',
+          body: JSON.stringify(custForm),
+        });
+      } else {
+        const res = await apiFetch<{ customer: Customer }>('/api/customers', {
+          method: 'POST',
+          body: JSON.stringify(custForm),
+        });
+        setSelectedId(res.customer.id);
+      }
+      setShowCustModal(false);
+      await loadCustomers();
+      if (editingCustomer && selectedId === editingCustomer.id) {
+        await loadDetail(editingCustomer.id);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save customer');
+    }
+  }
+
+  async function handleSettleBalance(method: 'CASH' | 'GPAY', settleFull: boolean) {
+    if (!detail) return;
+    setError('');
+    setSuccessMsg('');
+    setSettling(true);
+    try {
+      const payload: Record<string, unknown> = {
+        payment_method: method,
+        settle_full: settleFull,
+        note: payNote,
+      };
+      if (!settleFull) {
+        payload.amount = Number(customAmount);
+      }
+      const res = await apiFetch<{ customer: Customer; payment: CustomerPayment }>(
+        `/api/customers/${detail.customer.id}/pay`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+      setSuccessMsg(
+        `Received ${formatCurrency(res.payment.amount)} via ${method}. Remaining balance: ${formatCurrency(
+          res.customer.balance_due
+        )}.`
+      );
+      setShowCustomPay(false);
+      setCustomAmount('');
+      setPayNote('');
+      await Promise.all([loadCustomers(), loadDetail(detail.customer.id)]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Payment settlement failed');
+    } finally {
+      setSettling(false);
+    }
+  }
+
+  async function openInvoice(saleId: number) {
+    try {
+      const res = await apiFetch<{ sale: Sale }>(`/api/sales/${saleId}`);
+      setInvoiceSale(res.sale);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load invoice');
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-stone-900">Customers &amp; Credit Ledger</h1>
+          <p className="text-sm text-stone-500">
+            Track customer details, inspect what they bought last, and settle their remaining balance in one attempt.
+          </p>
+        </div>
+        <button
+          onClick={openAddModal}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold shadow-sm cursor-pointer"
+        >
+          <UserPlus className="w-4 h-4" />
+          Add Customer
+        </button>
+      </div>
+
+      {error && (
+        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm">
+          {error}
+        </div>
+      )}
+      {successMsg && (
+        <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-sm">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{successMsg}</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Customers Directory */}
+        <div className="lg:col-span-5 bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
+          <div className="p-4 border-b border-stone-200 space-y-3">
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && loadCustomers()}
+                  placeholder="Name, phone, or address..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+              <button
+                onClick={loadCustomers}
+                className="px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-semibold text-stone-700 cursor-pointer"
+              >
+                Find
+              </button>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-stone-600 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyWithBalance}
+                onChange={(e) => setOnlyWithBalance(e.target.checked)}
+                className="rounded border-stone-300 text-emerald-700"
+              />
+              Show only customers with unpaid balance
+            </label>
+          </div>
+
+          <div className="divide-y divide-stone-100 max-h-[68vh] overflow-y-auto">
+            {loadingList ? (
+              <div className="p-6 text-sm text-stone-500 text-center">Loading customers...</div>
+            ) : customers.length === 0 ? (
+              <div className="p-6 text-sm text-stone-500 text-center">No customers found.</div>
+            ) : (
+              customers.map((c) => {
+                const isSelected = c.id === selectedId;
+                return (
+                  <button
+                    key={c.id}
+                    onClick={() => {
+                      setSuccessMsg('');
+                      setSelectedId(c.id);
+                    }}
+                    className={`w-full p-4 text-left transition cursor-pointer ${
+                      isSelected ? 'bg-emerald-50/80 border-l-4 border-l-emerald-700' : 'hover:bg-stone-50'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-stone-900 text-sm">{c.name}</div>
+                        <div className="text-xs text-stone-500 mt-0.5">{c.phone}</div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div
+                          className={`text-sm font-bold ${
+                            c.balance_due > 0 ? 'text-amber-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {formatCurrency(c.balance_due)}
+                        </div>
+                        <div className="text-[10px] uppercase text-stone-400">
+                          {c.balance_due > 0 ? 'Balance Due' : 'Cleared'}
+                        </div>
+                      </div>
+                    </div>
+                    {c.last_items_summary && (
+                      <div className="mt-2 text-xs text-stone-500 truncate">
+                        Last bought: <span className="text-stone-700">{c.last_items_summary}</span>
+                      </div>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Right: Customer Detail, Last Purchase & Single-Stretch Settlement */}
+        <div className="lg:col-span-7 space-y-5">
+          {!selectedId || !detail ? (
+            <div className="bg-white rounded-2xl border border-stone-200 p-10 text-center text-stone-500 text-sm">
+              {loadingDetail ? 'Loading customer details...' : 'Select a customer to view their profile, last purchase, and balance.'}
+            </div>
+          ) : (
+            <>
+              {/* Profile + Balance Summary */}
+              <div className="bg-white rounded-2xl border border-stone-200 p-5 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-xl font-bold text-stone-900">{detail.customer.name}</h2>
+                      <button
+                        onClick={() => openEditModal(detail.customer)}
+                        className="p-1.5 rounded-lg hover:bg-stone-100 text-stone-500 cursor-pointer"
+                        title="Edit customer details"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-4 mt-1.5 text-sm text-stone-600">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Phone className="w-3.5 h-3.5 text-stone-400" />
+                        {detail.customer.phone}
+                      </span>
+                      {detail.customer.address && (
+                        <span className="inline-flex items-center gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 text-stone-400" />
+                          {detail.customer.address}
+                        </span>
+                      )}
+                    </div>
+                    {detail.customer.notes && (
+                      <p className="text-xs text-stone-500 mt-1.5">{detail.customer.notes}</p>
+                    )}
+                  </div>
+
+                  <div
+                    className={`px-4 py-3 rounded-xl border text-right ${
+                      detail.customer.balance_due > 0
+                        ? 'bg-amber-50 border-amber-200'
+                        : 'bg-emerald-50 border-emerald-200'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold uppercase tracking-wide text-stone-600">
+                      Total Balance to Pay
+                    </div>
+                    <div
+                      className={`text-2xl font-bold mt-0.5 ${
+                        detail.customer.balance_due > 0 ? 'text-amber-800' : 'text-emerald-800'
+                      }`}
+                    >
+                      {formatCurrency(detail.customer.balance_due)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 pt-3 border-t border-stone-100 text-center">
+                  <div className="bg-stone-50 rounded-xl p-2.5">
+                    <div className="text-[11px] text-stone-500">Total Purchased</div>
+                    <div className="font-bold text-stone-900 text-sm">
+                      {formatCurrency(detail.customer.total_purchased)}
+                    </div>
+                  </div>
+                  <div className="bg-stone-50 rounded-xl p-2.5">
+                    <div className="text-[11px] text-stone-500">Total Paid</div>
+                    <div className="font-bold text-emerald-700 text-sm">
+                      {formatCurrency(detail.customer.total_paid)}
+                    </div>
+                  </div>
+                  <div className="bg-stone-50 rounded-xl p-2.5">
+                    <div className="text-[11px] text-stone-500">Last Purchase</div>
+                    <div className="font-semibold text-stone-800 text-xs mt-0.5">
+                      {formatDateTime(detail.customer.last_purchase_at)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Single-Stretch / Single-Attempt Full Balance Settlement */}
+                {detail.customer.balance_due > 0 && (
+                  <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-amber-900 font-semibold text-sm">
+                        <Wallet className="w-4 h-4" />
+                        Settle Full Remaining Balance in One Attempt
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowCustomPay((v) => !v)}
+                        className="text-xs font-medium text-amber-800 underline cursor-pointer"
+                      >
+                        {showCustomPay ? 'Hide partial option' : 'Need partial amount?'}
+                      </button>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={payNote}
+                      onChange={(e) => setPayNote(e.target.value)}
+                      placeholder="Optional payment note (e.g. GPay ref # or settled at shop)"
+                      className="w-full px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-xs"
+                    />
+
+                    {!showCustomPay ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          disabled={settling}
+                          onClick={() => handleSettleBalance('CASH', true)}
+                          className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer shadow-xs"
+                        >
+                          <Banknote className="w-4 h-4" />
+                          Pay Full {formatCurrency(detail.customer.balance_due)} (Cash)
+                        </button>
+                        <button
+                          type="button"
+                          disabled={settling}
+                          onClick={() => handleSettleBalance('GPAY', true)}
+                          className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer shadow-xs"
+                        >
+                          <Smartphone className="w-4 h-4" />
+                          Pay Full {formatCurrency(detail.customer.balance_due)} (GPay)
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="number"
+                          min="1"
+                          max={detail.customer.balance_due}
+                          step="any"
+                          value={customAmount}
+                          onChange={(e) => setCustomAmount(e.target.value)}
+                          placeholder={`Amount (max ${detail.customer.balance_due})`}
+                          className="flex-1 min-w-[140px] px-3 py-2 rounded-xl border border-amber-300 bg-white text-sm"
+                        />
+                        <button
+                          type="button"
+                          disabled={settling}
+                          onClick={() => handleSettleBalance('CASH', false)}
+                          className="px-3.5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Receive Cash
+                        </button>
+                        <button
+                          type="button"
+                          disabled={settling}
+                          onClick={() => handleSettleBalance('GPAY', false)}
+                          className="px-3.5 py-2 rounded-xl bg-sky-700 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Receive GPay
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* What They Bought Last */}
+              <div className="bg-white rounded-2xl border border-stone-200 p-5 shadow-xs space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <ShoppingBag className="w-4 h-4 text-emerald-700" />
+                    <h3 className="font-semibold text-stone-900">What They Bought Last</h3>
+                  </div>
+                  {detail.lastPurchase && (
+                    <button
+                      onClick={() => openInvoice(detail.lastPurchase!.id)}
+                      className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
+                    >
+                      View / Print Bill ({detail.lastPurchase.invoice_no})
+                    </button>
+                  )}
+                </div>
+
+                {!detail.lastPurchase ? (
+                  <p className="text-sm text-stone-500">This customer has not purchased any items yet.</p>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between text-xs text-stone-500 bg-stone-50 px-3.5 py-2 rounded-xl">
+                      <span>Date: {formatDateTime(detail.lastPurchase.created_at)}</span>
+                      <span>Mode: {paymentMethodLabel(detail.lastPurchase.payment_method)}</span>
+                      <span className="font-semibold text-stone-800">
+                        Bill Total: {formatCurrency(detail.lastPurchase.total_amount)}
+                      </span>
+                    </div>
+                    <table className="w-full text-sm">
+                      <thead className="text-xs uppercase text-stone-400 border-b border-stone-200">
+                        <tr>
+                          <th className="py-2 text-left">Product</th>
+                          <th className="py-2 text-right">Qty</th>
+                          <th className="py-2 text-right">Sold Rate</th>
+                          <th className="py-2 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100">
+                        {(detail.lastPurchase.items || []).map((item) => (
+                          <tr key={item.id}>
+                            <td className="py-2 font-medium text-stone-800">{item.product_name}</td>
+                            <td className="py-2 text-right text-stone-600">
+                              {item.qty} {item.unit}
+                            </td>
+                            <td className="py-2 text-right text-stone-600">
+                              {formatCurrency(item.sold_price)}
+                            </td>
+                            <td className="py-2 text-right font-semibold text-stone-900">
+                              {formatCurrency(item.line_total)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Purchase & Payment History */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
+                  <div className="px-4 py-3 border-b border-stone-200 flex items-center gap-2">
+                    <Receipt className="w-4 h-4 text-stone-500" />
+                    <h3 className="font-semibold text-stone-900 text-sm">All Purchases</h3>
+                  </div>
+                  <div className="divide-y divide-stone-100 max-h-60 overflow-y-auto">
+                    {detail.sales.length === 0 ? (
+                      <div className="p-4 text-xs text-stone-500">No purchases yet.</div>
+                    ) : (
+                      detail.sales.map((s) => (
+                        <button
+                          key={s.id}
+                          onClick={() => openInvoice(s.id)}
+                          className="w-full px-4 py-3 text-left hover:bg-stone-50 flex items-center justify-between cursor-pointer"
+                        >
+                          <div>
+                            <div className="font-mono text-xs font-semibold text-stone-800">
+                              {s.invoice_no}
+                            </div>
+                            <div className="text-[11px] text-stone-500">
+                              {formatDateTime(s.created_at)} • {paymentMethodLabel(s.payment_method)}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-sm font-semibold text-stone-900">
+                              {formatCurrency(s.total_amount)}
+                            </div>
+                            {s.credit_amount > 0 && (
+                              <div className="text-[11px] text-amber-700">
+                                +{formatCurrency(s.credit_amount)} due
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
+                  <div className="px-4 py-3 border-b border-stone-200 flex items-center gap-2">
+                    <Wallet className="w-4 h-4 text-emerald-700" />
+                    <h3 className="font-semibold text-stone-900 text-sm">Balance Settlements</h3>
+                  </div>
+                  <div className="divide-y divide-stone-100 max-h-60 overflow-y-auto">
+                    {detail.payments.length === 0 ? (
+                      <div className="p-4 text-xs text-stone-500">No balance payments recorded yet.</div>
+                    ) : (
+                      detail.payments.map((p) => (
+                        <div key={p.id} className="px-4 py-3 flex items-center justify-between">
+                          <div>
+                            <div className="text-xs font-semibold text-emerald-800">
+                              {p.payment_method} {p.is_full_settlement ? '• Full Settlement' : ''}
+                            </div>
+                            <div className="text-[11px] text-stone-500">
+                              {formatDateTime(p.created_at)}
+                            </div>
+                            {p.note && <div className="text-[11px] text-stone-400">{p.note}</div>}
+                          </div>
+                          <div className="font-bold text-emerald-700 text-sm">
+                            +{formatCurrency(p.amount)}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Add/Edit Customer Modal */}
+      {showCustModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
+            <h3 className="text-lg font-bold text-stone-900">
+              {editingCustomer ? 'Edit Customer' : 'Create New Customer'}
+            </h3>
+            <form onSubmit={handleSaveCustomer} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Customer Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={custForm.name}
+                  onChange={(e) => setCustForm({ ...custForm, name: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  placeholder="Full name"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Phone Number *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={custForm.phone}
+                  onChange={(e) => setCustForm({ ...custForm, phone: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  placeholder="10-digit mobile number"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Address</label>
+                <textarea
+                  rows={2}
+                  value={custForm.address}
+                  onChange={(e) => setCustForm({ ...custForm, address: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  placeholder="Village, street, landmark..."
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Notes</label>
+                <input
+                  type="text"
+                  value={custForm.notes}
+                  onChange={(e) => setCustForm({ ...custForm, notes: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  placeholder="Crop details or payment preference"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCustModal(false)}
+                  className="px-4 py-2 rounded-xl border border-stone-300 text-sm font-medium text-stone-700 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold cursor-pointer"
+                >
+                  {editingCustomer ? 'Save Changes' : 'Create Customer'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {invoiceSale && (
+        <InvoiceModal
+          sale={invoiceSale}
+          settings={settings}
+          onClose={() => setInvoiceSale(null)}
+        />
+      )}
+    </div>
+  );
+}

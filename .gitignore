@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+client/node_modules/
+
+# Production build output & TypeScript cache
+client/dist/
+*.tsbuildinfo
+
+# Local SQLite database & shop data (customer phones, addresses, balances, sales)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Keys & certificates
+*.pem
+*.key
+*.crt
+
+# Logs & OS/Editor metadata
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

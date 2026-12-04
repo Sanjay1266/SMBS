@@ -1,0 +1,19 @@
+{
+  "name": "smbs-agro-shop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Full-stack Inventory, Billing & Customer Credit Management System for Pesticide, Insecticide & Fertilizer Shop",
+  "scripts": {
+    "dev:server": "node --watch server/src/index.js",
+    "dev:client": "npm --prefix client run dev",
+    "dev": "node scripts/dev.js",
+    "build": "npm --prefix client run build",
+    "start": "node server/src/index.js",
+    "test:api": "node --test server/tests/api.test.js"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "express": "^5.1.0"
+  }
+}
