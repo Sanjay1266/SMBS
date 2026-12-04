@@ -63,8 +63,14 @@ export interface CustomerSuggestion {
   id: number;
   name: string;
   phone: string;
+  aadhaar_number: string | null;
+  farmer_id: string | null;
   address: string;
   balance_due: number;
+}
+
+export interface CustomerMatch extends CustomerSuggestion {
+  match_reason: string;
 }
 
 export interface StockMovement {
@@ -87,6 +93,8 @@ export interface Customer {
   id: number;
   name: string;
   phone: string;
+  aadhaar_number: string | null;
+  farmer_id: string | null;
   address: string;
   notes: string;
   balance_due: number;
@@ -120,6 +128,8 @@ export interface Sale {
   customer_name?: string | null;
   customer_phone?: string | null;
   customer_address?: string | null;
+  customer_aadhaar_number?: string | null;
+  customer_farmer_id?: string | null;
   customer_balance_due?: number | null;
   subtotal: number;
   discount_amount: number;

@@ -172,17 +172,83 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     assert.equal(stockIn.status, 200);
     assert.equal(stockIn.data.product.stock_qty, 15);
 
-    // 3. Create customer with name, phone, address
-    const custRes = await api('/api/customers', {
+    // 3. Create customer with name, normalized phone, aadhaar, farmer_id, and validate dedup
+    const badAadhaar = await api('/api/customers', {
       method: 'POST',
       body: JSON.stringify({
         name: 'Mahesh Yadav',
         phone: '9988776655',
+        aadhaar_number: '111111111111',
+      }),
+    });
+    assert.equal(badAadhaar.status, 400);
+
+    const custRes = await api('/api/customers', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Mahesh   Yadav',
+        phone: '+91 99887 76655',
+        aadhaar_number: '2345 6789 0123',
+        farmer_id: ' fm-101 ',
         address: 'Village Greenbelt, Plot 7',
       }),
     });
     assert.equal(custRes.status, 201);
     const customer = custRes.data.customer;
+    assert.equal(customer.name, 'Mahesh Yadav');
+    assert.equal(customer.phone, '9988776655');
+    assert.equal(customer.aadhaar_number, '234567890123');
+    assert.equal(customer.farmer_id, 'FM-101');
+
+    // Duplicate phone, aadhaar, or farmer_id must be rejected with 409
+    const dupPhone = await api('/api/customers', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Another Buyer', phone: '09988776655' }),
+    });
+    assert.equal(dupPhone.status, 409);
+    assert.equal(dupPhone.data.duplicateField, 'phone');
+
+    const dupAadhaar = await api('/api/customers', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Another Buyer',
+        phone: '9111122222',
+        aadhaar_number: '234567890123',
+      }),
+    });
+    assert.equal(dupAadhaar.status, 409);
+    assert.equal(dupAadhaar.data.duplicateField, 'aadhaar_number');
+
+    const dupFarmerId = await api('/api/customers', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Another Buyer',
+        phone: '9111133333',
+        farmer_id: 'FM-101',
+      }),
+    });
+    assert.equal(dupFarmerId.status, 409);
+    assert.equal(dupFarmerId.data.duplicateField, 'farmer_id');
+
+    // Multiple customers without optional Aadhaar/Farmer ID must succeed (stored as NULL, not '')
+    const custNoIds = await api('/api/customers', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Raju Kumar', phone: '9222233333', address: 'East Road' }),
+    });
+    assert.equal(custNoIds.status, 201);
+    assert.equal(custNoIds.data.customer.aadhaar_number, null);
+    assert.equal(custNoIds.data.customer.farmer_id, null);
+
+    // Walk-in match lookup by phone or same name
+    const matchByPhone = await api('/api/customers/match?phone=9988776655');
+    assert.equal(matchByPhone.status, 200);
+    assert.equal(matchByPhone.data.matches[0].id, customer.id);
+    assert.equal(matchByPhone.data.matches[0].match_reason, 'Exact Phone');
+
+    const matchByName = await api('/api/customers/match?name=mahesh%20yadav');
+    assert.equal(matchByName.status, 200);
+    assert.equal(matchByName.data.matches[0].id, customer.id);
+    assert.equal(matchByName.data.matches[0].match_reason, 'Same Name');
 
     // 4. Credit sale (not paid now) with edited unit price 480 instead of fixed 500, qty 2 => 960
     const creditSale = await api('/api/sales', {

@@ -4,11 +4,103 @@ function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
 
+function normalizeText(val) {
+  return String(val || '').trim().replace(/\s+/g, ' ');
+}
+
+function normalizePhone(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return digits.slice(1);
+  }
+  return digits;
+}
+
+function normalizeAadhaar(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return null;
+  return digits;
+}
+
+function normalizeFarmerId(raw) {
+  const cleaned = String(raw || '').trim().replace(/\s+/g, '').toUpperCase();
+  if (!cleaned) return null;
+  return cleaned;
+}
+
+function validateCustomerInput(body, existing = null) {
+  const name =
+    body.name !== undefined
+      ? normalizeText(body.name)
+      : existing
+      ? existing.name
+      : '';
+  const phone =
+    body.phone !== undefined
+      ? normalizePhone(body.phone)
+      : existing
+      ? normalizePhone(existing.phone)
+      : '';
+  const aadhaarNumber =
+    body.aadhaar_number !== undefined
+      ? normalizeAadhaar(body.aadhaar_number)
+      : existing
+      ? existing.aadhaar_number || null
+      : null;
+  const farmerId =
+    body.farmer_id !== undefined
+      ? normalizeFarmerId(body.farmer_id)
+      : existing
+      ? existing.farmer_id || null
+      : null;
+  const address =
+    body.address !== undefined
+      ? normalizeText(body.address)
+      : existing
+      ? existing.address || ''
+      : '';
+  const notes =
+    body.notes !== undefined
+      ? normalizeText(body.notes)
+      : existing
+      ? existing.notes || ''
+      : '';
+
+  if (!name || name.length < 2) {
+    return { error: 'Customer name must be at least 2 characters.' };
+  }
+  if (!phone || !/^\d{10,15}$/.test(phone)) {
+    return { error: 'Enter a valid 10-to-15 digit phone number.' };
+  }
+  if (aadhaarNumber !== null) {
+    if (!/^\d{12}$/.test(aadhaarNumber) || /^(\d)\1{11}$/.test(aadhaarNumber)) {
+      return { error: 'Aadhaar card number must be a valid 12-digit number.' };
+    }
+  }
+  if (farmerId !== null) {
+    if (!/^[A-Z0-9/_-]{3,32}$/.test(farmerId)) {
+      return {
+        error: 'Farmer ID must be 3–32 characters (letters, numbers, -, _, or /).',
+      };
+    }
+  }
+
+  return {
+    data: { name, phone, aadhaarNumber, farmerId, address, notes },
+  };
+}
+
 function normalizeCustomer(c) {
   if (!c) return c;
   return {
     ...c,
     id: Number(c.id),
+    aadhaar_number: c.aadhaar_number || null,
+    farmer_id: c.farmer_id || null,
     balance_due: Number(c.balance_due),
     total_purchased: Number(c.total_purchased),
     total_paid: Number(c.total_paid),
@@ -34,6 +126,71 @@ function normalizeSale(s) {
   };
 }
 
+async function findCustomerConflict(db, { phone, aadhaarNumber, farmerId }, excludeId = null) {
+  const idGuard = excludeId !== null ? ' AND id != ?' : '';
+  const idParams = excludeId !== null ? [excludeId] : [];
+
+  const phoneMatch = await db.get(
+    `SELECT id, name, phone, aadhaar_number, farmer_id, balance_due
+     FROM customers WHERE phone = ?${idGuard}`,
+    phone,
+    ...idParams
+  );
+  if (phoneMatch) {
+    return {
+      duplicateField: 'phone',
+      error: `Phone number ${phone} is already registered to ${phoneMatch.name}.`,
+      existingCustomer: normalizeCustomer({
+        ...phoneMatch,
+        total_purchased: 0,
+        total_paid: 0,
+      }),
+    };
+  }
+
+  if (aadhaarNumber) {
+    const aadhaarMatch = await db.get(
+      `SELECT id, name, phone, aadhaar_number, farmer_id, balance_due
+       FROM customers WHERE aadhaar_number = ?${idGuard}`,
+      aadhaarNumber,
+      ...idParams
+    );
+    if (aadhaarMatch) {
+      return {
+        duplicateField: 'aadhaar_number',
+        error: `Aadhaar number is already registered to ${aadhaarMatch.name} (${aadhaarMatch.phone}).`,
+        existingCustomer: normalizeCustomer({
+          ...aadhaarMatch,
+          total_purchased: 0,
+          total_paid: 0,
+        }),
+      };
+    }
+  }
+
+  if (farmerId) {
+    const farmerMatch = await db.get(
+      `SELECT id, name, phone, aadhaar_number, farmer_id, balance_due
+       FROM customers WHERE farmer_id = ?${idGuard}`,
+      farmerId,
+      ...idParams
+    );
+    if (farmerMatch) {
+      return {
+        duplicateField: 'farmer_id',
+        error: `Farmer ID ${farmerId} is already registered to ${farmerMatch.name} (${farmerMatch.phone}).`,
+        existingCustomer: normalizeCustomer({
+          ...farmerMatch,
+          total_purchased: 0,
+          total_paid: 0,
+        }),
+      };
+    }
+  }
+
+  return null;
+}
+
 function createCustomerRouter(db) {
   const router = express.Router();
   const isPg = db.dialect === 'postgres';
@@ -44,28 +201,107 @@ function createCustomerRouter(db) {
     ? "STRING_AGG(si.product_name || ' (' || si.qty || ' ' || si.unit || ')', ', ')"
     : "GROUP_CONCAT(si.product_name || ' (' || si.qty || ' ' || si.unit || ')', ', ')";
 
+  router.get('/customers/match', async (req, res) => {
+    const rawPhone = normalizePhone(req.query.phone || '');
+    const rawName = normalizeText(req.query.name || '');
+    const rawAadhaar = normalizeAadhaar(req.query.aadhaar || '');
+    const rawFarmerId = normalizeFarmerId(req.query.farmer_id || '');
+
+    const matchesById = new Map();
+    function addMatches(rows, reason) {
+      for (const row of rows) {
+        const id = Number(row.id);
+        if (!matchesById.has(id)) {
+          matchesById.set(id, {
+            id,
+            name: row.name,
+            phone: row.phone,
+            aadhaar_number: row.aadhaar_number || null,
+            farmer_id: row.farmer_id || null,
+            address: row.address || '',
+            balance_due: Number(row.balance_due),
+            match_reason: reason,
+          });
+        }
+      }
+    }
+
+    if (rawPhone.length >= 3) {
+      const exactPhone = await db.all(
+        'SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due FROM customers WHERE phone = ? LIMIT 5',
+        rawPhone
+      );
+      addMatches(exactPhone, 'Exact Phone');
+
+      const partialPhone = await db.all(
+        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due
+         FROM customers WHERE phone ${likeOp} ? ORDER BY balance_due DESC, ${orderName} LIMIT 6`,
+        `%${rawPhone}%`
+      );
+      addMatches(partialPhone, 'Phone Match');
+    }
+
+    if (rawAadhaar && rawAadhaar.length >= 4) {
+      const aadhaarRows = await db.all(
+        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due
+         FROM customers WHERE aadhaar_number ${likeOp} ? LIMIT 5`,
+        `%${rawAadhaar}%`
+      );
+      addMatches(aadhaarRows, 'Aadhaar Match');
+    }
+
+    if (rawFarmerId && rawFarmerId.length >= 2) {
+      const farmerRows = await db.all(
+        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due
+         FROM customers WHERE farmer_id ${likeOp} ? LIMIT 5`,
+        `%${rawFarmerId}%`
+      );
+      addMatches(farmerRows, 'Farmer ID Match');
+    }
+
+    if (rawName.length >= 2) {
+      const exactName = await db.all(
+        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due
+         FROM customers WHERE LOWER(name) = LOWER(?) LIMIT 5`,
+        rawName
+      );
+      addMatches(exactName, 'Same Name');
+
+      const similarName = await db.all(
+        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due
+         FROM customers WHERE name ${likeOp} ? ORDER BY balance_due DESC, ${orderName} LIMIT 6`,
+        `%${rawName}%`
+      );
+      addMatches(similarName, 'Similar Name');
+    }
+
+    return res.json({ matches: Array.from(matchesById.values()).slice(0, 8) });
+  });
+
   router.get('/customers/suggest', async (req, res) => {
-    const q = String(req.query.q || '').trim();
+    const q = normalizeText(req.query.q || '');
     const limit = Math.min(20, Math.max(1, Number(req.query.limit || 8)));
 
     const clauses = [];
     const params = [];
 
     if (q) {
-      clauses.push(`(name ${likeOp} ? OR phone ${likeOp} ? OR address ${likeOp} ?)`);
+      clauses.push(
+        `(name ${likeOp} ? OR phone ${likeOp} ? OR address ${likeOp} ? OR COALESCE(aadhaar_number, '') ${likeOp} ? OR COALESCE(farmer_id, '') ${likeOp} ?)`
+      );
       const like = `%${q}%`;
-      params.push(like, like, like);
+      params.push(like, like, like, like, like);
     }
 
     const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const prefix = `${q}%`;
     const orderSql = q
-      ? `ORDER BY CASE WHEN name ${likeOp} ? THEN 0 WHEN phone ${likeOp} ? THEN 1 ELSE 2 END, balance_due DESC, ${orderName}`
+      ? `ORDER BY CASE WHEN name ${likeOp} ? THEN 0 WHEN phone ${likeOp} ? THEN 1 WHEN COALESCE(farmer_id, '') ${likeOp} ? THEN 2 ELSE 3 END, balance_due DESC, ${orderName}`
       : `ORDER BY balance_due DESC, ${orderName}`;
-    const orderParams = q ? [prefix, prefix] : [];
+    const orderParams = q ? [prefix, prefix, prefix] : [];
 
     const rows = await db.all(
-      `SELECT id, name, phone, address, balance_due
+      `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due
        FROM customers
        ${whereSql}
        ${orderSql}
@@ -79,22 +315,26 @@ function createCustomerRouter(db) {
       suggestions: rows.map((r) => ({
         ...r,
         id: Number(r.id),
+        aadhaar_number: r.aadhaar_number || null,
+        farmer_id: r.farmer_id || null,
         balance_due: Number(r.balance_due),
       })),
     });
   });
 
   router.get('/customers', async (req, res) => {
-    const search = String(req.query.search || '').trim();
+    const search = normalizeText(req.query.search || '');
     const onlyWithBalance = req.query.onlyWithBalance === '1' || req.query.onlyWithBalance === 'true';
 
     const clauses = [];
     const params = [];
 
     if (search) {
-      clauses.push(`(c.name ${likeOp} ? OR c.phone ${likeOp} ? OR c.address ${likeOp} ?)`);
+      clauses.push(
+        `(c.name ${likeOp} ? OR c.phone ${likeOp} ? OR c.address ${likeOp} ? OR COALESCE(c.aadhaar_number, '') ${likeOp} ? OR COALESCE(c.farmer_id, '') ${likeOp} ?)`
+      );
       const like = `%${search}%`;
-      params.push(like, like, like);
+      params.push(like, like, like, like, like);
     }
     if (onlyWithBalance) {
       clauses.push('c.balance_due > 0');
@@ -142,31 +382,39 @@ function createCustomerRouter(db) {
   });
 
   router.post('/customers', async (req, res) => {
-    const name = String(req.body?.name || '').trim();
-    const phone = String(req.body?.phone || '').trim();
-    const address = String(req.body?.address || '').trim();
-    const notes = String(req.body?.notes || '').trim();
+    const validation = validateCustomerInput(req.body || {});
+    if (validation.error) {
+      return res.status(400).json({ error: validation.error });
+    }
+    const { name, phone, aadhaarNumber, farmerId, address, notes } = validation.data;
 
-    if (!name) return res.status(400).json({ error: 'Customer name is required.' });
-    if (!phone) return res.status(400).json({ error: 'Customer phone number is required.' });
-
-    const duplicate = await db.get('SELECT id, name FROM customers WHERE phone = ?', phone);
-    if (duplicate) {
-      return res.status(409).json({
-        error: `Phone number ${phone} is already registered to ${duplicate.name}.`,
-      });
+    const conflict = await findCustomerConflict(db, { phone, aadhaarNumber, farmerId });
+    if (conflict) {
+      return res.status(409).json(conflict);
     }
 
-    const info = await db.run(
-      'INSERT INTO customers (name, phone, address, notes) VALUES (?, ?, ?, ?)',
-      name,
-      phone,
-      address,
-      notes
-    );
+    try {
+      const info = await db.run(
+        `INSERT INTO customers (name, phone, aadhaar_number, farmer_id, address, notes)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        name,
+        phone,
+        aadhaarNumber,
+        farmerId,
+        address,
+        notes
+      );
 
-    const customer = await db.get('SELECT * FROM customers WHERE id = ?', info.lastInsertRowid);
-    return res.status(201).json({ customer: normalizeCustomer(customer) });
+      const customer = await db.get('SELECT * FROM customers WHERE id = ?', info.lastInsertRowid);
+      return res.status(201).json({ customer: normalizeCustomer(customer) });
+    } catch (err) {
+      if (err?.code === '23505' || String(err?.message || '').includes('UNIQUE')) {
+        return res.status(409).json({
+          error: 'A customer with this phone number, Aadhaar number, or Farmer ID already exists.',
+        });
+      }
+      throw err;
+    }
   });
 
   router.get('/customers/:id', async (req, res) => {
@@ -223,38 +471,41 @@ function createCustomerRouter(db) {
     const existing = await db.get('SELECT * FROM customers WHERE id = ?', id);
     if (!existing) return res.status(404).json({ error: 'Customer not found.' });
 
-    const name = req.body?.name !== undefined ? String(req.body.name).trim() : existing.name;
-    const phone = req.body?.phone !== undefined ? String(req.body.phone).trim() : existing.phone;
-    const address = req.body?.address !== undefined ? String(req.body.address).trim() : existing.address;
-    const notes = req.body?.notes !== undefined ? String(req.body.notes).trim() : existing.notes;
+    const validation = validateCustomerInput(req.body || {}, existing);
+    if (validation.error) {
+      return res.status(400).json({ error: validation.error });
+    }
+    const { name, phone, aadhaarNumber, farmerId, address, notes } = validation.data;
 
-    if (!name) return res.status(400).json({ error: 'Customer name is required.' });
-    if (!phone) return res.status(400).json({ error: 'Customer phone number is required.' });
-
-    const duplicate = await db.get(
-      'SELECT id, name FROM customers WHERE phone = ? AND id != ?',
-      phone,
-      id
-    );
-    if (duplicate) {
-      return res.status(409).json({
-        error: `Phone number ${phone} is already registered to ${duplicate.name}.`,
-      });
+    const conflict = await findCustomerConflict(db, { phone, aadhaarNumber, farmerId }, id);
+    if (conflict) {
+      return res.status(409).json(conflict);
     }
 
-    await db.run(
-      `UPDATE customers
-       SET name = ?, phone = ?, address = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-      name,
-      phone,
-      address,
-      notes,
-      id
-    );
+    try {
+      await db.run(
+        `UPDATE customers
+         SET name = ?, phone = ?, aadhaar_number = ?, farmer_id = ?, address = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        name,
+        phone,
+        aadhaarNumber,
+        farmerId,
+        address,
+        notes,
+        id
+      );
 
-    const updated = await db.get('SELECT * FROM customers WHERE id = ?', id);
-    return res.json({ customer: normalizeCustomer(updated) });
+      const updated = await db.get('SELECT * FROM customers WHERE id = ?', id);
+      return res.json({ customer: normalizeCustomer(updated) });
+    } catch (err) {
+      if (err?.code === '23505' || String(err?.message || '').includes('UNIQUE')) {
+        return res.status(409).json({
+          error: 'Another customer already uses this phone number, Aadhaar number, or Farmer ID.',
+        });
+      }
+      throw err;
+    }
   });
 
   router.post('/customers/:id/pay', async (req, res) => {
@@ -262,7 +513,7 @@ function createCustomerRouter(db) {
     const paymentMethod = String(req.body?.payment_method || 'CASH').toUpperCase();
     const settleFull = req.body?.settle_full !== false;
     const requestedAmount = req.body?.amount !== undefined ? round2(req.body.amount) : null;
-    const note = String(req.body?.note || '').trim();
+    const note = normalizeText(req.body?.note || '');
 
     if (!['CASH', 'GPAY'].includes(paymentMethod)) {
       return res.status(400).json({ error: 'Payment method must be CASH or GPAY.' });

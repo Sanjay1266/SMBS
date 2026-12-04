@@ -143,6 +143,8 @@ function createSqliteAdapter(dbPathOverride) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
       phone TEXT NOT NULL UNIQUE,
+      aadhaar_number TEXT,
+      farmer_id TEXT,
       address TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
       balance_due REAL NOT NULL DEFAULT 0 CHECK (balance_due >= 0),
@@ -205,6 +207,20 @@ function createSqliteAdapter(dbPathOverride) {
   if (!productCols.some((c) => c.name === 'image_url')) {
     sqliteDb.exec("ALTER TABLE products ADD COLUMN image_url TEXT NOT NULL DEFAULT '';");
   }
+
+  const customerCols = sqliteDb.prepare('PRAGMA table_info(customers)').all();
+  if (!customerCols.some((c) => c.name === 'aadhaar_number')) {
+    sqliteDb.exec('ALTER TABLE customers ADD COLUMN aadhaar_number TEXT;');
+  }
+  if (!customerCols.some((c) => c.name === 'farmer_id')) {
+    sqliteDb.exec('ALTER TABLE customers ADD COLUMN farmer_id TEXT;');
+  }
+  sqliteDb.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_aadhaar_unique
+      ON customers(aadhaar_number) WHERE aadhaar_number IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_farmer_id_unique
+      ON customers(farmer_id) WHERE farmer_id IS NOT NULL;
+  `);
 
   const base = wrapSqliteClient(sqliteDb);
   const adapter = {

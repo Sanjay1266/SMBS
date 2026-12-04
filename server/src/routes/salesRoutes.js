@@ -99,7 +99,9 @@ function createSalesRouter(db) {
   router.get('/sales/:id', async (req, res) => {
     const id = Number(req.params.id);
     const sale = await db.get(
-      `SELECT s.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address, c.balance_due AS customer_balance_due
+      `SELECT s.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address,
+              c.aadhaar_number AS customer_aadhaar_number, c.farmer_id AS customer_farmer_id,
+              c.balance_due AS customer_balance_due
        FROM sales s
        LEFT JOIN customers c ON c.id = s.customer_id
        WHERE s.id = ?`,
@@ -325,7 +327,9 @@ function createSalesRouter(db) {
         }
 
         const sale = await tx.get(
-          `SELECT s.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address, c.balance_due AS customer_balance_due
+          `SELECT s.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address,
+                  c.aadhaar_number AS customer_aadhaar_number, c.farmer_id AS customer_farmer_id,
+                  c.balance_due AS customer_balance_due
            FROM sales s
            LEFT JOIN customers c ON c.id = s.customer_id
            WHERE s.id = ?`,

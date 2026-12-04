@@ -11,9 +11,10 @@ import {
   UserPlus,
   Wallet,
 } from 'lucide-react';
-import { apiFetch, formatCurrency, formatDateTime, paymentMethodLabel } from '../api';
+import { apiFetch, formatAadhaar, formatCurrency, formatDateTime, paymentMethodLabel } from '../api';
 import type {
   Customer,
+  CustomerMatch,
   CustomerPayment,
   CustomerSuggestion,
   Sale,
@@ -50,7 +51,16 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
   // Create / Edit Customer Modal
   const [showCustModal, setShowCustModal] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
-  const [custForm, setCustForm] = useState({ name: '', phone: '', address: '', notes: '' });
+  const [custModalError, setCustModalError] = useState('');
+  const [custMatches, setCustMatches] = useState<CustomerMatch[]>([]);
+  const [custForm, setCustForm] = useState({
+    name: '',
+    phone: '',
+    aadhaar_number: '',
+    farmer_id: '',
+    address: '',
+    notes: '',
+  });
 
   // Custom partial payment toggle (optional, single-stretch full settlement is primary)
   const [showCustomPay, setShowCustomPay] = useState(false);
@@ -120,17 +130,76 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
     if (selectedId) loadDetail(selectedId);
   });
 
+  useEffect(() => {
+    if (!showCustModal) {
+      setCustMatches([]);
+      return;
+    }
+    const phoneDigits = custForm.phone.replace(/\D/g, '');
+    const aadhaarDigits = custForm.aadhaar_number.replace(/\D/g, '');
+    const farmer = custForm.farmer_id.trim();
+    const trimmedName = custForm.name.trim();
+
+    if (
+      phoneDigits.length < 3 &&
+      aadhaarDigits.length < 4 &&
+      farmer.length < 2 &&
+      trimmedName.length < 2
+    ) {
+      setCustMatches([]);
+      return;
+    }
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams();
+        if (phoneDigits.length >= 3) params.set('phone', phoneDigits);
+        if (aadhaarDigits.length >= 4) params.set('aadhaar', aadhaarDigits);
+        if (farmer.length >= 2) params.set('farmer_id', farmer);
+        if (trimmedName.length >= 2) params.set('name', trimmedName);
+        const res = await apiFetch<{ matches: CustomerMatch[] }>(
+          `/api/customers/match?${params.toString()}`
+        );
+        setCustMatches(
+          res.matches.filter((m) => !editingCustomer || m.id !== editingCustomer.id)
+        );
+      } catch {
+        setCustMatches([]);
+      }
+    }, 180);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    showCustModal,
+    editingCustomer,
+    custForm.name,
+    custForm.phone,
+    custForm.aadhaar_number,
+    custForm.farmer_id,
+  ]);
+
   function openAddModal() {
     setEditingCustomer(null);
-    setCustForm({ name: '', phone: '', address: '', notes: '' });
+    setCustModalError('');
+    setCustForm({
+      name: '',
+      phone: '',
+      aadhaar_number: '',
+      farmer_id: '',
+      address: '',
+      notes: '',
+    });
     setShowCustModal(true);
   }
 
   function openEditModal(c: Customer) {
     setEditingCustomer(c);
+    setCustModalError('');
     setCustForm({
       name: c.name,
       phone: c.phone,
+      aadhaar_number: c.aadhaar_number || '',
+      farmer_id: c.farmer_id || '',
       address: c.address,
       notes: c.notes,
     });
@@ -139,17 +208,33 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
 
   async function handleSaveCustomer(e: FormEvent) {
     e.preventDefault();
-    setError('');
+    setCustModalError('');
+
+    const aadhaarDigits = custForm.aadhaar_number.replace(/\D/g, '');
+    if (aadhaarDigits && aadhaarDigits.length !== 12) {
+      setCustModalError('Aadhaar card number must be exactly 12 digits.');
+      return;
+    }
+
+    const payload = {
+      name: custForm.name,
+      phone: custForm.phone,
+      aadhaar_number: aadhaarDigits || null,
+      farmer_id: custForm.farmer_id.trim() || null,
+      address: custForm.address,
+      notes: custForm.notes,
+    };
+
     try {
       if (editingCustomer) {
         await apiFetch(`/api/customers/${editingCustomer.id}`, {
           method: 'PUT',
-          body: JSON.stringify(custForm),
+          body: JSON.stringify(payload),
         });
       } else {
         const res = await apiFetch<{ customer: Customer }>('/api/customers', {
           method: 'POST',
-          body: JSON.stringify(custForm),
+          body: JSON.stringify(payload),
         });
         setSelectedId(res.customer.id);
       }
@@ -159,7 +244,7 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
         await loadDetail(editingCustomer.id);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save customer');
+      setCustModalError(err instanceof Error ? err.message : 'Failed to save customer');
     }
   }
 
@@ -257,7 +342,7 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
                 }}
                 onEnterWithoutSelection={() => loadCustomers()}
                 getKey={(item) => item.id}
-                placeholder="Name, phone, or address..."
+                placeholder="Name, phone, Farmer ID, Aadhaar, or address..."
                 emptyText="No matching customers found in database."
                 renderItem={(item) => (
                   <div className="px-3 py-2 flex items-center justify-between gap-2">
@@ -265,6 +350,7 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
                       <div className="text-xs font-semibold text-stone-900 truncate">{item.name}</div>
                       <div className="text-[11px] text-stone-500 truncate">
                         {item.phone}
+                        {item.farmer_id ? ` • ID: ${item.farmer_id}` : ''}
                         {item.address ? ` • ${item.address}` : ''}
                       </div>
                     </div>
@@ -318,7 +404,14 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="font-semibold text-stone-900 text-sm">{c.name}</div>
-                        <div className="text-xs text-stone-500 mt-0.5">{c.phone}</div>
+                        <div className="text-xs text-stone-500 mt-0.5">
+                          {c.phone}
+                          {c.farmer_id && (
+                            <span className="ml-2 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-semibold">
+                              {c.farmer_id}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div className="text-right shrink-0">
                         <div
@@ -379,6 +472,20 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
                         </span>
                       )}
                     </div>
+                    {(detail.customer.farmer_id || detail.customer.aadhaar_number) && (
+                      <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
+                        {detail.customer.farmer_id && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+                            Farmer ID: {detail.customer.farmer_id}
+                          </span>
+                        )}
+                        {detail.customer.aadhaar_number && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-700 border border-stone-200 font-medium">
+                            Aadhaar: {formatAadhaar(detail.customer.aadhaar_number)}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     {detail.customer.notes && (
                       <p className="text-xs text-stone-500 mt-1.5">{detail.customer.notes}</p>
                     )}
@@ -641,10 +748,48 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
       {/* Add/Edit Customer Modal */}
       {showCustModal && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
+          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4 max-h-[92vh] overflow-y-auto">
             <h3 className="text-lg font-bold text-stone-900">
-              {editingCustomer ? 'Edit Customer' : 'Create New Customer'}
+              {editingCustomer ? 'Edit Farmer / Customer' : 'Create New Farmer / Customer'}
             </h3>
+            {custModalError && (
+              <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-sm">
+                {custModalError}
+              </div>
+            )}
+            {custMatches.length > 0 && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-1.5">
+                <div className="text-xs font-semibold text-amber-900">
+                  Existing customer found in database:
+                </div>
+                {custMatches.slice(0, 3).map((m) => (
+                  <div
+                    key={m.id}
+                    className="flex items-center justify-between gap-2 bg-white rounded-lg px-2.5 py-1.5 border border-amber-200 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-stone-900 truncate">
+                        {m.name} ({m.match_reason})
+                      </div>
+                      <div className="text-[11px] text-stone-500 truncate">
+                        {m.phone}
+                        {m.farmer_id ? ` • ID: ${m.farmer_id}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedId(m.id);
+                        setShowCustModal(false);
+                      }}
+                      className="px-2.5 py-1 rounded-md bg-emerald-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                    >
+                      Open Profile
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             <form onSubmit={handleSaveCustomer} className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">
@@ -653,6 +798,7 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
                 <input
                   type="text"
                   required
+                  minLength={2}
                   value={custForm.name}
                   onChange={(e) => setCustForm({ ...custForm, name: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
@@ -664,13 +810,45 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
                   Phone Number *
                 </label>
                 <input
-                  type="text"
+                  type="tel"
                   required
                   value={custForm.phone}
                   onChange={(e) => setCustForm({ ...custForm, phone: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                   placeholder="10-digit mobile number"
                 />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Aadhaar Card Number
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={14}
+                    value={custForm.aadhaar_number}
+                    onChange={(e) =>
+                      setCustForm({ ...custForm, aadhaar_number: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                    placeholder="12-digit Aadhaar"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Farmer ID
+                  </label>
+                  <input
+                    type="text"
+                    value={custForm.farmer_id}
+                    onChange={(e) =>
+                      setCustForm({ ...custForm, farmer_id: e.target.value.toUpperCase() })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm uppercase"
+                    placeholder="e.g. FM-1024"
+                  />
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">Address</label>

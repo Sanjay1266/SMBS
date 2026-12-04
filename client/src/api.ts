@@ -103,6 +103,12 @@ export function formatDateTime(iso: string | null | undefined): string {
   });
 }
 
+export function formatAadhaar(aadhaar: string | null | undefined): string {
+  const digits = String(aadhaar || '').replace(/\D/g, '');
+  if (!digits) return '';
+  return digits.replace(/(\d{4})(?=\d)/g, '$1 ').trim();
+}
+
 export function paymentMethodLabel(method: string): string {
   switch (method) {
     case 'CASH':

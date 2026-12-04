@@ -1,5 +1,5 @@
 import { Printer, X } from 'lucide-react';
-import { formatCurrency, formatDateTime, paymentMethodLabel } from '../api';
+import { formatAadhaar, formatCurrency, formatDateTime, paymentMethodLabel } from '../api';
 import type { Sale, ShopSettings } from '../types';
 
 interface InvoiceModalProps {
@@ -69,6 +69,16 @@ export function InvoiceModal({ sale, settings, onClose }: InvoiceModalProps) {
                 </span>
                 {sale.customer_phone && (
                   <span className="text-stone-600 text-xs block">Phone: {sale.customer_phone}</span>
+                )}
+                {sale.customer_farmer_id && (
+                  <span className="text-stone-600 text-xs block">
+                    Farmer ID: {sale.customer_farmer_id}
+                  </span>
+                )}
+                {sale.customer_aadhaar_number && (
+                  <span className="text-stone-500 text-xs block">
+                    Aadhaar: {formatAadhaar(sale.customer_aadhaar_number)}
+                  </span>
                 )}
                 {sale.customer_address && (
                   <span className="text-stone-500 text-xs block">{sale.customer_address}</span>

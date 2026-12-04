@@ -11,9 +11,10 @@ import {
   UserPlus,
   AlertCircle,
 } from 'lucide-react';
-import { apiFetch, formatCurrency } from '../api';
+import { apiFetch, formatAadhaar, formatCurrency } from '../api';
 import type {
   Customer,
+  CustomerMatch,
   CustomerSuggestion,
   PaymentMethod,
   Product,
@@ -48,6 +49,9 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
 
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | ''>('');
   const [customerSearch, setCustomerSearch] = useState('');
+  const [walkInPhone, setWalkInPhone] = useState('');
+  const [walkInName, setWalkInName] = useState('');
+  const [walkInMatches, setWalkInMatches] = useState<CustomerMatch[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [partialPaid, setPartialPaid] = useState('');
   const [discount, setDiscount] = useState('');
@@ -62,7 +66,11 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
   const [showNewCustomer, setShowNewCustomer] = useState(false);
   const [newCustName, setNewCustName] = useState('');
   const [newCustPhone, setNewCustPhone] = useState('');
+  const [newCustAadhaar, setNewCustAadhaar] = useState('');
+  const [newCustFarmerId, setNewCustFarmerId] = useState('');
   const [newCustAddress, setNewCustAddress] = useState('');
+  const [newCustNotes, setNewCustNotes] = useState('');
+  const [newCustMatches, setNewCustMatches] = useState<CustomerMatch[]>([]);
   const [newCustError, setNewCustError] = useState('');
   const [creatingCustomer, setCreatingCustomer] = useState(false);
 
@@ -82,6 +90,76 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
   useRealtimeRefresh(realtimeEvent, ['products', 'customers', 'sales'], () => {
     loadData().catch(() => {});
   });
+
+  // Live DB lookup for walk-in phone or name to recommend existing customers
+  useEffect(() => {
+    if (selectedCustomerId !== '') {
+      setWalkInMatches([]);
+      return;
+    }
+    const phoneDigits = walkInPhone.replace(/\D/g, '');
+    const trimmedName = walkInName.trim();
+    if (phoneDigits.length < 3 && trimmedName.length < 2) {
+      setWalkInMatches([]);
+      return;
+    }
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams();
+        if (phoneDigits.length >= 3) params.set('phone', phoneDigits);
+        if (trimmedName.length >= 2) params.set('name', trimmedName);
+        const res = await apiFetch<{ matches: CustomerMatch[] }>(
+          `/api/customers/match?${params.toString()}`
+        );
+        setWalkInMatches(res.matches);
+      } catch {
+        setWalkInMatches([]);
+      }
+    }, 180);
+
+    return () => window.clearTimeout(timer);
+  }, [walkInPhone, walkInName, selectedCustomerId]);
+
+  // Live duplicate check inside Quick New Customer modal
+  useEffect(() => {
+    if (!showNewCustomer) {
+      setNewCustMatches([]);
+      return;
+    }
+    const phoneDigits = newCustPhone.replace(/\D/g, '');
+    const aadhaarDigits = newCustAadhaar.replace(/\D/g, '');
+    const farmer = newCustFarmerId.trim();
+    const trimmedName = newCustName.trim();
+
+    if (
+      phoneDigits.length < 3 &&
+      aadhaarDigits.length < 4 &&
+      farmer.length < 2 &&
+      trimmedName.length < 2
+    ) {
+      setNewCustMatches([]);
+      return;
+    }
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams();
+        if (phoneDigits.length >= 3) params.set('phone', phoneDigits);
+        if (aadhaarDigits.length >= 4) params.set('aadhaar', aadhaarDigits);
+        if (farmer.length >= 2) params.set('farmer_id', farmer);
+        if (trimmedName.length >= 2) params.set('name', trimmedName);
+        const res = await apiFetch<{ matches: CustomerMatch[] }>(
+          `/api/customers/match?${params.toString()}`
+        );
+        setNewCustMatches(res.matches);
+      } catch {
+        setNewCustMatches([]);
+      }
+    }, 180);
+
+    return () => window.clearTimeout(timer);
+  }, [showNewCustomer, newCustName, newCustPhone, newCustAadhaar, newCustFarmerId]);
 
   const fetchProductSuggestions = useCallback(
     async (query: string) => {
@@ -123,7 +201,9 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
       (c) =>
         c.name.toLowerCase().includes(q) ||
         c.phone.toLowerCase().includes(q) ||
-        c.address.toLowerCase().includes(q)
+        c.address.toLowerCase().includes(q) ||
+        (c.farmer_id || '').toLowerCase().includes(q) ||
+        (c.aadhaar_number || '').includes(q)
     );
   }, [customers, customerSearch]);
 
@@ -208,9 +288,25 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
     creditAdded = Math.max(0, Math.round((billTotal - paidNow) * 100) / 100);
   }
 
+  function openQuickNewCustomer(prefillFromWalkIn = false) {
+    setNewCustError('');
+    if (prefillFromWalkIn) {
+      setNewCustName(walkInName.trim());
+      setNewCustPhone(walkInPhone.trim());
+    }
+    setShowNewCustomer(true);
+  }
+
   async function handleQuickCreateCustomer(e: FormEvent) {
     e.preventDefault();
     setNewCustError('');
+
+    const aadhaarDigits = newCustAadhaar.replace(/\D/g, '');
+    if (aadhaarDigits && aadhaarDigits.length !== 12) {
+      setNewCustError('Aadhaar card number must be exactly 12 digits.');
+      return;
+    }
+
     setCreatingCustomer(true);
     try {
       const res = await apiFetch<{ customer: Customer }>('/api/customers', {
@@ -218,15 +314,24 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
         body: JSON.stringify({
           name: newCustName,
           phone: newCustPhone,
+          aadhaar_number: aadhaarDigits || null,
+          farmer_id: newCustFarmerId.trim() || null,
           address: newCustAddress,
+          notes: newCustNotes,
         }),
       });
       setCustomers((prev) => [res.customer, ...prev]);
       setSelectedCustomerId(res.customer.id);
+      setWalkInName('');
+      setWalkInPhone('');
+      setWalkInMatches([]);
       setShowNewCustomer(false);
       setNewCustName('');
       setNewCustPhone('');
+      setNewCustAadhaar('');
+      setNewCustFarmerId('');
       setNewCustAddress('');
+      setNewCustNotes('');
     } catch (err) {
       setNewCustError(err instanceof Error ? err.message : 'Failed to create customer');
     } finally {
@@ -246,6 +351,12 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
       return;
     }
 
+    const walkInLabel =
+      !selectedCustomerId && (walkInName.trim() || walkInPhone.trim())
+        ? `Walk-in: ${[walkInName.trim(), walkInPhone.trim()].filter(Boolean).join(' • ')}`
+        : '';
+    const combinedNotes = [walkInLabel, billNotes.trim()].filter(Boolean).join(' | ');
+
     setSubmitting(true);
     try {
       const payload = {
@@ -253,7 +364,7 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
         payment_method: paymentMethod,
         paid_amount: paymentMethod === 'PARTIAL_CASH' || paymentMethod === 'PARTIAL_GPAY' ? paidNow : undefined,
         discount_amount: discountVal,
-        notes: billNotes,
+        notes: combinedNotes,
         items: cart.map((line) => ({
           product_id: line.product.id,
           qty: line.qty,
@@ -271,6 +382,9 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
       setDiscount('');
       setPartialPaid('');
       setBillNotes('');
+      setWalkInName('');
+      setWalkInPhone('');
+      setWalkInMatches([]);
       setSuccessMsg(`Bill ${res.sale.invoice_no} completed & stock updated.`);
       await loadData();
     } catch (err) {
@@ -462,11 +576,11 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
           <div className="bg-stone-50 rounded-xl p-3.5 border border-stone-200 space-y-2.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold uppercase tracking-wide text-stone-600">
-                Customer
+                Customer / Farmer
               </label>
               <button
                 type="button"
-                onClick={() => setShowNewCustomer(true)}
+                onClick={() => openQuickNewCustomer(true)}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
               >
                 <UserPlus className="w-3.5 h-3.5" />
@@ -480,16 +594,22 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
               onSelect={(item) => {
                 setSelectedCustomerId(item.id);
                 setCustomerSearch(item.name);
+                setWalkInName('');
+                setWalkInPhone('');
+                setWalkInMatches([]);
               }}
               getKey={(item) => item.id}
-              placeholder="Search customer by name or phone..."
+              placeholder="Search by name, phone, Farmer ID, or Aadhaar..."
               emptyText="No matching customers found."
               inputClassName="!py-1.5 !text-xs bg-white"
               renderItem={(item) => (
                 <div className="px-3 py-2 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-stone-900 truncate">{item.name}</div>
-                    <div className="text-[11px] text-stone-500 truncate">{item.phone}</div>
+                    <div className="text-[11px] text-stone-500 truncate">
+                      {item.phone}
+                      {item.farmer_id ? ` • ID: ${item.farmer_id}` : ''}
+                    </div>
                   </div>
                   <span
                     className={`text-[11px] font-semibold shrink-0 ${
@@ -503,29 +623,141 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
             />
             <select
               value={selectedCustomerId}
-              onChange={(e) => setSelectedCustomerId(e.target.value ? Number(e.target.value) : '')}
+              onChange={(e) => {
+                const nextId = e.target.value ? Number(e.target.value) : '';
+                setSelectedCustomerId(nextId);
+                if (nextId !== '') {
+                  setWalkInMatches([]);
+                }
+              }}
               className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
             >
-              <option value="">Walk-in Customer (Cash / GPay only)</option>
+              <option value="">Walk-in Customer (Enter phone/name below)</option>
               {filteredCustomers.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name} — {c.phone}
+                  {c.farmer_id ? ` [${c.farmer_id}]` : ''}
                   {c.balance_due > 0 ? ` (Due: ${formatCurrency(c.balance_due)})` : ''}
                 </option>
               ))}
             </select>
-            {selectedCustomer && (
-              <div className="flex items-center justify-between text-xs pt-1">
-                <span className="text-stone-600 truncate max-w-[60%]">
-                  {selectedCustomer.address || 'No address saved'}
-                </span>
-                <span
-                  className={`font-semibold ${
-                    selectedCustomer.balance_due > 0 ? 'text-amber-700' : 'text-emerald-700'
-                  }`}
-                >
-                  Existing Balance: {formatCurrency(selectedCustomer.balance_due)}
-                </span>
+
+            {selectedCustomer ? (
+              <div className="space-y-1 pt-1 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-stone-600 truncate max-w-[60%]">
+                    {selectedCustomer.address || 'No address saved'}
+                  </span>
+                  <span
+                    className={`font-semibold ${
+                      selectedCustomer.balance_due > 0 ? 'text-amber-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    Existing Balance: {formatCurrency(selectedCustomer.balance_due)}
+                  </span>
+                </div>
+                {(selectedCustomer.farmer_id || selectedCustomer.aadhaar_number) && (
+                  <div className="flex flex-wrap gap-2 text-[11px] text-stone-500">
+                    {selectedCustomer.farmer_id && (
+                      <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium">
+                        Farmer ID: {selectedCustomer.farmer_id}
+                      </span>
+                    )}
+                    {selectedCustomer.aadhaar_number && (
+                      <span className="px-2 py-0.5 rounded bg-white text-stone-700 border border-stone-200">
+                        Aadhaar: {formatAadhaar(selectedCustomer.aadhaar_number)}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2 pt-1 border-t border-stone-200/80">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] uppercase font-semibold text-stone-500 mb-0.5">
+                      Walk-in Phone
+                    </label>
+                    <input
+                      type="tel"
+                      value={walkInPhone}
+                      onChange={(e) => setWalkInPhone(e.target.value)}
+                      placeholder="Enter phone to check DB..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase font-semibold text-stone-500 mb-0.5">
+                      Walk-in Name
+                    </label>
+                    <input
+                      type="text"
+                      value={walkInName}
+                      onChange={(e) => setWalkInName(e.target.value)}
+                      placeholder="Optional buyer name..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                </div>
+
+                {walkInMatches.length > 0 && (
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 space-y-1.5">
+                    <div className="text-[11px] font-semibold text-emerald-900">
+                      Matching customer found in database — select to avoid duplicate entry:
+                    </div>
+                    <div className="space-y-1 max-h-32 overflow-y-auto">
+                      {walkInMatches.map((m) => (
+                        <div
+                          key={m.id}
+                          className="flex items-center justify-between gap-2 bg-white rounded-lg px-2.5 py-1.5 border border-emerald-200"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-stone-900 truncate">
+                              {m.name}{' '}
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 ml-1">
+                                {m.match_reason}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-stone-500 truncate">
+                              {m.phone}
+                              {m.farmer_id ? ` • ID: ${m.farmer_id}` : ''}
+                              {m.balance_due > 0
+                                ? ` • Due: ${formatCurrency(m.balance_due)}`
+                                : ''}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCustomerId(m.id);
+                              setCustomerSearch(m.name);
+                              setWalkInName('');
+                              setWalkInPhone('');
+                              setWalkInMatches([]);
+                            }}
+                            className="px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                          >
+                            Use Customer
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {walkInMatches.length === 0 &&
+                  (walkInPhone.replace(/\D/g, '').length >= 10 || walkInName.trim().length >= 2) && (
+                    <div className="flex items-center justify-between text-[11px] text-stone-500 px-1">
+                      <span>No matching customer in database.</span>
+                      <button
+                        type="button"
+                        onClick={() => openQuickNewCustomer(true)}
+                        className="font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
+                      >
+                        + Save as New Customer
+                      </button>
+                    </div>
+                  )}
               </div>
             )}
           </div>
@@ -790,11 +1022,47 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
       {/* Quick Add Customer Modal */}
       {showNewCustomer && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
-            <h3 className="text-lg font-bold text-stone-900">New Customer</h3>
+          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4 max-h-[92vh] overflow-y-auto">
+            <h3 className="text-lg font-bold text-stone-900">New Farmer / Customer</h3>
             {newCustError && (
               <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-sm">
                 {newCustError}
+              </div>
+            )}
+            {newCustMatches.length > 0 && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-1.5">
+                <div className="text-xs font-semibold text-amber-900">
+                  Existing customer match found in database:
+                </div>
+                {newCustMatches.slice(0, 3).map((m) => (
+                  <div
+                    key={m.id}
+                    className="flex items-center justify-between gap-2 bg-white rounded-lg px-2.5 py-1.5 border border-amber-200 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-stone-900 truncate">
+                        {m.name} ({m.match_reason})
+                      </div>
+                      <div className="text-[11px] text-stone-500 truncate">
+                        {m.phone}
+                        {m.farmer_id ? ` • ID: ${m.farmer_id}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCustomerId(m.id);
+                        setCustomerSearch(m.name);
+                        setShowNewCustomer(false);
+                        setWalkInName('');
+                        setWalkInPhone('');
+                      }}
+                      className="px-2.5 py-1 rounded-md bg-emerald-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                    >
+                      Use Existing
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
             <form onSubmit={handleQuickCreateCustomer} className="space-y-3">
@@ -803,6 +1071,7 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                 <input
                   type="text"
                   required
+                  minLength={2}
                   value={newCustName}
                   onChange={(e) => setNewCustName(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
@@ -812,13 +1081,41 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">Phone Number *</label>
                 <input
-                  type="text"
+                  type="tel"
                   required
                   value={newCustPhone}
                   onChange={(e) => setNewCustPhone(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                   placeholder="10-digit mobile number"
                 />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Aadhaar Card Number
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={14}
+                    value={newCustAadhaar}
+                    onChange={(e) => setNewCustAadhaar(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                    placeholder="12-digit Aadhaar"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Farmer ID
+                  </label>
+                  <input
+                    type="text"
+                    value={newCustFarmerId}
+                    onChange={(e) => setNewCustFarmerId(e.target.value.toUpperCase())}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm uppercase"
+                    placeholder="e.g. FM-1024"
+                  />
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">Address / Village</label>
@@ -828,6 +1125,16 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                   onChange={(e) => setNewCustAddress(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                   placeholder="Village, street, landmark..."
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Notes</label>
+                <input
+                  type="text"
+                  value={newCustNotes}
+                  onChange={(e) => setNewCustNotes(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  placeholder="Crop details or remark"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
