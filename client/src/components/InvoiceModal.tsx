@@ -40,7 +40,7 @@ export function InvoiceModal({ sale, settings, onClose }: InvoiceModalProps) {
             <div className="flex flex-wrap justify-between gap-4 pb-4 border-b border-stone-200">
               <div>
                 <h2 className="text-xl font-bold text-emerald-900">
-                  {settings?.shop_name || 'GreenField Agro Center'}
+                  {settings?.shop_name || 'Sri Murugan Agro Agencies'}
                 </h2>
                 <p className="text-xs text-stone-600">
                   {settings?.tagline || 'Pesticides, Insecticides & Fertilizers'}

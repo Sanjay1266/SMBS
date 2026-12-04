@@ -10,6 +10,7 @@ const { createDatabase } = require('../src/db');
 const { createApp } = require('../src/app');
 
 let server;
+let appInstance;
 let baseUrl;
 let db;
 let cookieHeader = '';
@@ -35,14 +36,17 @@ async function api(path, options = {}) {
 describe('SMBS Agro-Shop Full-Stack API', () => {
   before(async () => {
     db = createDatabase(':memory:');
-    const app = createApp(db);
-    server = http.createServer(app);
+    appInstance = createApp(db);
+    server = http.createServer(appInstance);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const addr = server.address();
     baseUrl = `http://127.0.0.1:${addr.port}`;
   });
 
   after(async () => {
+    if (appInstance?.locals?.realtime) {
+      await appInstance.locals.realtime.close();
+    }
     if (server) {
       await new Promise((resolve) => server.close(resolve));
     }
@@ -213,5 +217,19 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     assert.equal(custSuggest.status, 200);
     assert.equal(custSuggest.data.suggestions.length, 1);
     assert.equal(custSuggest.data.suggestions[0].name, 'Mahesh Yadav');
+
+    // 10. Verify Realtime SSE stream connects when authenticated and reports tables
+    const sseController = new AbortController();
+    const sseRes = await fetch(`${baseUrl}/api/realtime/stream`, {
+      headers: { Cookie: cookieHeader },
+      signal: sseController.signal,
+    });
+    assert.equal(sseRes.status, 200);
+    const reader = sseRes.body.getReader();
+    const firstChunk = await reader.read();
+    const text = new TextDecoder().decode(firstChunk.value);
+    assert.match(text, /event: connected/);
+    assert.match(text, /"products"/);
+    sseController.abort();
   });
 });

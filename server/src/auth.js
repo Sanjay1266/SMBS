@@ -70,17 +70,31 @@ function requireAuth(db) {
   };
 }
 
+function getCookieOptions() {
+  const sameSiteRaw = String(process.env.COOKIE_SAME_SITE || 'lax').trim().toLowerCase();
+  const sameSite = ['lax', 'strict', 'none'].includes(sameSiteRaw) ? sameSiteRaw : 'lax';
+  const secure =
+    process.env.COOKIE_SECURE === 'true' ||
+    process.env.COOKIE_SECURE === '1' ||
+    sameSite === 'none';
+
+  return {
+    httpOnly: true,
+    sameSite,
+    secure,
+    path: '/',
+  };
+}
+
 function setSessionCookie(res, token) {
   res.cookie(SESSION_COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    path: '/',
+    ...getCookieOptions(),
     maxAge: SESSION_TTL_DAYS * 86400 * 1000,
   });
 }
 
 function clearSessionCookie(res) {
-  res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+  res.clearCookie(SESSION_COOKIE_NAME, getCookieOptions());
 }
 
 module.exports = {

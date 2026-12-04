@@ -10,13 +10,15 @@ import {
   Users,
 } from 'lucide-react';
 import { apiFetch, formatCurrency, formatDateTime, paymentMethodLabel } from '../api';
+import { useRealtimeRefresh, type RealtimeChangeEvent } from '../hooks/useRealtimeSync';
 import type { DashboardData } from '../types';
 
 interface DashboardViewProps {
   onNavigate: (tab: 'pos' | 'inventory' | 'customers' | 'sales', customerId?: number) => void;
+  realtimeEvent: RealtimeChangeEvent | null;
 }
 
-export function DashboardView({ onNavigate }: DashboardViewProps) {
+export function DashboardView({ onNavigate, realtimeEvent }: DashboardViewProps) {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -36,6 +38,12 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
   useEffect(() => {
     loadDashboard();
   }, []);
+
+  useRealtimeRefresh(
+    realtimeEvent,
+    ['products', 'customers', 'sales', 'customer_payments'],
+    loadDashboard
+  );
 
   if (loading && !data) {
     return <div className="p-8 text-stone-500">Loading shop dashboard...</div>;

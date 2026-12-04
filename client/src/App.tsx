@@ -18,6 +18,7 @@ import { InventoryView } from './components/InventoryView';
 import { CustomersView } from './components/CustomersView';
 import { SalesHistoryView } from './components/SalesHistoryView';
 import { SettingsView } from './components/SettingsView';
+import { useRealtimeRefresh, useRealtimeStream } from './hooks/useRealtimeSync';
 
 type Tab = 'dashboard' | 'pos' | 'inventory' | 'customers' | 'sales' | 'settings';
 
@@ -28,6 +29,16 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
   const [focusedCustomerId, setFocusedCustomerId] = useState<number | null>(null);
   const [settings, setSettings] = useState<ShopSettings | null>(null);
+  const { connected: realtimeConnected, lastEvent: realtimeEvent } = useRealtimeStream(Boolean(admin));
+
+  useRealtimeRefresh(realtimeEvent, ['shop_settings'], async () => {
+    try {
+      const st = await apiFetch<{ settings: ShopSettings }>('/api/settings');
+      setSettings(st.settings);
+    } catch {
+      // ignore
+    }
+  });
 
   async function bootstrapSession() {
     setCheckingAuth(true);
@@ -81,7 +92,7 @@ export default function App() {
   if (checkingAuth) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-stone-50 text-stone-500 text-sm">
-        Starting SMBS Agro-Shop...
+        Starting Sri Murugan Agro Agencies...
       </div>
     );
   }
@@ -109,9 +120,16 @@ export default function App() {
           </div>
           <div className="min-w-0">
             <div className="font-bold text-sm truncate">
-              {settings?.shop_name || 'GreenField Agro Center'}
+              {settings?.shop_name || 'Sri Murugan Agro Agencies'}
             </div>
-            <div className="text-[11px] text-emerald-300 truncate">Admin Local Console</div>
+            <div className="flex items-center gap-1.5 text-[11px] text-emerald-300 truncate">
+              <span
+                className={`w-2 h-2 rounded-full inline-block ${
+                  realtimeConnected ? 'bg-emerald-400 animate-pulse' : 'bg-stone-500'
+                }`}
+              />
+              <span>{realtimeConnected ? 'Realtime Live' : 'Admin Console'}</span>
+            </div>
           </div>
         </div>
 
@@ -154,13 +172,23 @@ export default function App() {
       {/* Main Content */}
       <main className="flex-1 p-4 md:p-7 overflow-y-auto">
         <div className="max-w-7xl mx-auto">
-          {activeTab === 'dashboard' && <DashboardView onNavigate={handleNavigate} />}
-          {activeTab === 'pos' && <BillingPOSView settings={settings} />}
-          {activeTab === 'inventory' && <InventoryView />}
-          {activeTab === 'customers' && (
-            <CustomersView initialCustomerId={focusedCustomerId} settings={settings} />
+          {activeTab === 'dashboard' && (
+            <DashboardView onNavigate={handleNavigate} realtimeEvent={realtimeEvent} />
           )}
-          {activeTab === 'sales' && <SalesHistoryView settings={settings} />}
+          {activeTab === 'pos' && (
+            <BillingPOSView settings={settings} realtimeEvent={realtimeEvent} />
+          )}
+          {activeTab === 'inventory' && <InventoryView realtimeEvent={realtimeEvent} />}
+          {activeTab === 'customers' && (
+            <CustomersView
+              initialCustomerId={focusedCustomerId}
+              settings={settings}
+              realtimeEvent={realtimeEvent}
+            />
+          )}
+          {activeTab === 'sales' && (
+            <SalesHistoryView settings={settings} realtimeEvent={realtimeEvent} />
+          )}
           {activeTab === 'settings' && (
             <SettingsView admin={admin} settings={settings} onSettingsUpdated={setSettings} />
           )}

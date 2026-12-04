@@ -21,6 +21,7 @@ import type {
 } from '../types';
 import { InvoiceModal } from './InvoiceModal';
 import { SearchSuggestInput } from './SearchSuggestInput';
+import { useRealtimeRefresh, type RealtimeChangeEvent } from '../hooks/useRealtimeSync';
 
 interface CustomerDetailResponse {
   customer: Customer;
@@ -32,9 +33,10 @@ interface CustomerDetailResponse {
 interface CustomersViewProps {
   initialCustomerId?: number | null;
   settings: ShopSettings | null;
+  realtimeEvent: RealtimeChangeEvent | null;
 }
 
-export function CustomersView({ initialCustomerId, settings }: CustomersViewProps) {
+export function CustomersView({ initialCustomerId, settings, realtimeEvent }: CustomersViewProps) {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [search, setSearch] = useState('');
   const [onlyWithBalance, setOnlyWithBalance] = useState(false);
@@ -112,6 +114,11 @@ export function CustomersView({ initialCustomerId, settings }: CustomersViewProp
       setDetail(null);
     }
   }, [selectedId]);
+
+  useRealtimeRefresh(realtimeEvent, ['customers', 'sales', 'customer_payments'], () => {
+    loadCustomers();
+    if (selectedId) loadDetail(selectedId);
+  });
 
   function openAddModal() {
     setEditingCustomer(null);

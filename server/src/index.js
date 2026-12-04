@@ -16,9 +16,19 @@ async function start() {
   const db = await initDatabase();
   const app = createApp(db);
 
-  app.listen(PORT, HOST, () => {
+  const server = app.listen(PORT, HOST, () => {
     console.log(`SMBS Agro-Shop server listening at http://${HOST}:${PORT} (db: ${db.dialect})`);
   });
+
+  const shutdown = async () => {
+    await app.locals.realtime?.close();
+    server.close(async () => {
+      await db.close();
+      process.exit(0);
+    });
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }
 
 start().catch((err) => {

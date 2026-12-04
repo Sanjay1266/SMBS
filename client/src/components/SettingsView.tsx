@@ -11,7 +11,7 @@ interface SettingsViewProps {
 
 export function SettingsView({ admin, settings, onSettingsUpdated }: SettingsViewProps) {
   const [shopForm, setShopForm] = useState({
-    shop_name: settings?.shop_name || 'GreenField Agro Center',
+    shop_name: settings?.shop_name || 'Sri Murugan Agro Agencies',
     tagline: settings?.tagline || 'Pesticides, Insecticides & Fertilizers',
     address: settings?.address || '',
     phone: settings?.phone || '',

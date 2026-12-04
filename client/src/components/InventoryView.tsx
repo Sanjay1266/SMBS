@@ -14,6 +14,7 @@ import { apiFetch, formatCurrency, formatDateTime } from '../api';
 import type { Product, ProductCategory, ProductSuggestion, StockMovement } from '../types';
 import { ProductThumbnail } from './ProductThumbnail';
 import { SearchSuggestInput } from './SearchSuggestInput';
+import { useRealtimeRefresh, type RealtimeChangeEvent } from '../hooks/useRealtimeSync';
 
 const CATEGORIES: ProductCategory[] = [
   'Pesticide',
@@ -27,7 +28,11 @@ const CATEGORIES: ProductCategory[] = [
 
 const UNITS = ['Bottle', 'Litre', 'ml', 'Kg', 'gm', 'Bag', 'Packet', 'Can', 'Piece'];
 
-export function InventoryView() {
+interface InventoryViewProps {
+  realtimeEvent: RealtimeChangeEvent | null;
+}
+
+export function InventoryView({ realtimeEvent }: InventoryViewProps) {
   const [products, setProducts] = useState<Product[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [tab, setTab] = useState<'products' | 'movements'>('products');
@@ -101,6 +106,10 @@ export function InventoryView() {
   useEffect(() => {
     loadInventory();
   }, [categoryFilter, lowStockOnly]);
+
+  useRealtimeRefresh(realtimeEvent, ['products', 'stock_movements'], () => {
+    loadInventory();
+  });
 
   function openNewProductModal() {
     setEditingProduct(null);

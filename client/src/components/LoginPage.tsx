@@ -56,7 +56,7 @@ export function LoginPage({ needsSetup, onLoggedIn }: LoginPageProps) {
               <Sprout className="w-6 h-6 text-emerald-100" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight">SMBS Agro Center</h1>
+              <h1 className="text-xl font-bold tracking-tight">Sri Murugan Agro Agencies</h1>
               <p className="text-xs text-emerald-200">
                 Pesticide, Insecticide &amp; Fertilizer Shop Admin
               </p>

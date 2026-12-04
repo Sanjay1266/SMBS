@@ -97,7 +97,7 @@ function createSqliteAdapter(dbPathOverride) {
 
     CREATE TABLE IF NOT EXISTS shop_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
-      shop_name TEXT NOT NULL DEFAULT 'My Agro Center',
+      shop_name TEXT NOT NULL DEFAULT 'Sri Murugan Agro Agencies',
       tagline TEXT NOT NULL DEFAULT 'Pesticides, Insecticides & Fertilizers',
       address TEXT NOT NULL DEFAULT '',
       phone TEXT NOT NULL DEFAULT '',

@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS public.sessions (
 -- 2. Shop Profile Settings
 CREATE TABLE IF NOT EXISTS public.shop_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  shop_name TEXT NOT NULL DEFAULT 'My Agro Center',
+  shop_name TEXT NOT NULL DEFAULT 'Sri Murugan Agro Agencies',
   tagline TEXT NOT NULL DEFAULT 'Pesticides, Insecticides & Fertilizers',
   address TEXT NOT NULL DEFAULT '',
   phone TEXT NOT NULL DEFAULT '',
@@ -143,3 +143,37 @@ ALTER TABLE public.customer_payments ENABLE ROW LEVEL SECURITY;
 INSERT INTO storage.buckets (id, name, public)
 VALUES ('product-images', 'product-images', TRUE)
 ON CONFLICT (id) DO NOTHING;
+
+-- Enable Supabase Realtime on all shop operational tables (excluding admins & sessions for security)
+DO $$
+DECLARE
+  t TEXT;
+  rt_tables TEXT[] := ARRAY[
+    'shop_settings',
+    'products',
+    'stock_movements',
+    'customers',
+    'sales',
+    'sale_items',
+    'customer_payments'
+  ];
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    IF EXISTS (
+      SELECT 1 FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'admins'
+    ) THEN
+      ALTER PUBLICATION supabase_realtime DROP TABLE public.admins;
+    END IF;
+
+    FOREACH t IN ARRAY rt_tables LOOP
+      EXECUTE format('ALTER TABLE public.%I REPLICA IDENTITY FULL', t);
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_publication_tables
+        WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = t
+      ) THEN
+        EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', t);
+      END IF;
+    END LOOP;
+  END IF;
+END $$;

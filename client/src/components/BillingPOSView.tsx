@@ -24,6 +24,7 @@ import type {
 import { InvoiceModal } from './InvoiceModal';
 import { ProductThumbnail } from './ProductThumbnail';
 import { SearchSuggestInput } from './SearchSuggestInput';
+import { useRealtimeRefresh, type RealtimeChangeEvent } from '../hooks/useRealtimeSync';
 
 interface CartLine {
   product: Product;
@@ -33,11 +34,12 @@ interface CartLine {
 
 interface BillingPOSViewProps {
   settings: ShopSettings | null;
+  realtimeEvent: RealtimeChangeEvent | null;
 }
 
 const CATEGORIES = ['ALL', 'Pesticide', 'Insecticide', 'Fertilizer', 'Herbicide', 'Fungicide', 'Seeds', 'Other'];
 
-export function BillingPOSView({ settings }: BillingPOSViewProps) {
+export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps) {
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [search, setSearch] = useState('');
@@ -76,6 +78,10 @@ export function BillingPOSView({ settings }: BillingPOSViewProps) {
   useEffect(() => {
     loadData().catch((err) => setError(err instanceof Error ? err.message : 'Failed to load data'));
   }, []);
+
+  useRealtimeRefresh(realtimeEvent, ['products', 'customers', 'sales'], () => {
+    loadData().catch(() => {});
+  });
 
   const fetchProductSuggestions = useCallback(
     async (query: string) => {

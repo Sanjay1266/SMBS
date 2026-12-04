@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Printer, Receipt } from 'lucide-react';
 import { apiFetch, formatCurrency, formatDateTime, paymentMethodLabel } from '../api';
+import { useRealtimeRefresh, type RealtimeChangeEvent } from '../hooks/useRealtimeSync';
 import type { Sale, ShopSettings } from '../types';
 import { InvoiceModal } from './InvoiceModal';
 
 interface SalesHistoryViewProps {
   settings: ShopSettings | null;
+  realtimeEvent: RealtimeChangeEvent | null;
 }
 
-export function SalesHistoryView({ settings }: SalesHistoryViewProps) {
+export function SalesHistoryView({ settings, realtimeEvent }: SalesHistoryViewProps) {
   const [sales, setSales] = useState<Sale[]>([]);
   const [methodFilter, setMethodFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
@@ -29,6 +31,8 @@ export function SalesHistoryView({ settings }: SalesHistoryViewProps) {
   useEffect(() => {
     loadSales();
   }, [methodFilter]);
+
+  useRealtimeRefresh(realtimeEvent, ['sales', 'sale_items'], loadSales);
 
   async function handleViewInvoice(saleId: number) {
     const res = await apiFetch<{ sale: Sale }>(`/api/sales/${saleId}`);
