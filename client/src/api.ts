@@ -6,20 +6,78 @@ export function apiUrl(path: string): string {
 }
 
 export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(apiUrl(url), {
-    credentials: 'include',
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
-  });
+  const targetUrl = apiUrl(url);
+  let res: Response;
 
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : {};
-  if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+  try {
+    res = await fetch(targetUrl, {
+      credentials: 'include',
+      ...options,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        ...(options.headers || {}),
+      },
+    });
+  } catch (err) {
+    if (import.meta.env.DEV) {
+      console.error('Network error while calling API:', { url: targetUrl, err });
+    }
+    throw new Error(
+      'Unable to reach the server. Please verify the backend is running and try again.'
+    );
   }
+
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const text = await res.text();
+
+  if (text && !contentType.includes('application/json')) {
+    if (import.meta.env.DEV) {
+      console.error('Unexpected non-JSON server response:', {
+        url: targetUrl,
+        status: res.status,
+        contentType,
+        response: text.slice(0, 500),
+      });
+    }
+
+    if (res.status === 404) {
+      throw new Error(
+        'API service was not found (404). Please ensure the backend server and /api routing are configured.'
+      );
+    }
+
+    throw new Error('The server returned an unexpected response. Please try again later.');
+  }
+
+  let data: Record<string, unknown> = {};
+  if (text) {
+    try {
+      data = JSON.parse(text) as Record<string, unknown>;
+    } catch (parseErr) {
+      if (import.meta.env.DEV) {
+        console.error('Malformed JSON response from API:', {
+          url: targetUrl,
+          status: res.status,
+          contentType,
+          response: text.slice(0, 500),
+          parseErr,
+        });
+      }
+      throw new Error('The server returned an invalid response. Please try again later.');
+    }
+  }
+
+  if (!res.ok) {
+    const serverMessage =
+      typeof data.error === 'string'
+        ? data.error
+        : typeof data.message === 'string'
+        ? data.message
+        : '';
+    throw new Error(serverMessage || `Request failed with status ${res.status}.`);
+  }
+
   return data as T;
 }
 

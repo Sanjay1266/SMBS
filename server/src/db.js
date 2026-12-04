@@ -1,7 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { DatabaseSync } = require('node:sqlite');
 const { Pool } = require('pg');
 
 const DEFAULT_DATA_DIR = path.resolve(__dirname, '../../data');
@@ -70,6 +69,7 @@ function wrapSqliteClient(sqliteDb) {
 }
 
 function createSqliteAdapter(dbPathOverride) {
+  const { DatabaseSync } = require('node:sqlite');
   const dbPath = dbPathOverride || process.env.SMBS_DB_PATH || path.join(DEFAULT_DATA_DIR, 'smbs.db');
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -535,6 +535,11 @@ async function initDatabase(dbPathOverride) {
   if (!dbPathOverride && databaseUrl && !databaseUrl.includes('[YOUR-PASSWORD]')) {
     console.log('Connecting SMBS to Supabase PostgreSQL...');
     return createPostgresDatabase(databaseUrl);
+  }
+  if (!dbPathOverride && process.env.VERCEL) {
+    throw new Error(
+      'DATABASE_URL environment variable is missing in Vercel Project Settings.'
+    );
   }
   return createSqliteAdapter(dbPathOverride);
 }

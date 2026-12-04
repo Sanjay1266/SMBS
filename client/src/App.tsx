@@ -77,9 +77,14 @@ export default function App() {
   }
 
   async function handleLogout() {
-    await apiFetch('/api/auth/logout', { method: 'POST' });
-    setAdmin(null);
-    setNeedsSetup(false);
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Clear local session state even if server logout call fails
+    } finally {
+      setAdmin(null);
+      setNeedsSetup(false);
+    }
   }
 
   function handleNavigate(tab: Tab, customerId?: number) {

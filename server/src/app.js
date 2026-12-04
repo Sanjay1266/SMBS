@@ -27,7 +27,9 @@ function resolveCorsOrigin() {
     if (!origin || allowed.has(origin)) {
       return callback(null, true);
     }
-    return callback(new Error(`Origin ${origin} not allowed by CORS_ORIGINS`));
+    const err = new Error(`Origin ${origin} not allowed by CORS_ORIGINS`);
+    err.status = 403;
+    return callback(err);
   };
 }
 
@@ -58,6 +60,11 @@ function createApp(db) {
   });
 
   app.use('/api', createAuthRouter(db));
+  app.use('/api/auth', (req, res) => {
+    res.status(404).json({
+      error: `Auth endpoint not found: ${req.method} ${req.originalUrl}`,
+    });
+  });
 
   // Protect all shop operations behind admin authentication.
   const auth = requireAuth(db);
@@ -68,6 +75,13 @@ function createApp(db) {
   app.use('/api', auth, createSalesRouter(db));
   app.use('/api', auth, createDashboardRouter(db));
 
+  // Ensure unmatched /api/* endpoints always return JSON 404 instead of HTML/plain text.
+  app.use('/api', (req, res) => {
+    res.status(404).json({
+      error: `API endpoint not found: ${req.method} ${req.originalUrl}`,
+    });
+  });
+
   // Serve built frontend when running in production / single-process mode.
   const distDir = path.resolve(__dirname, '../../client/dist');
   if (fs.existsSync(distDir)) {
@@ -77,9 +91,25 @@ function createApp(db) {
     });
   }
 
-  app.use((err, _req, res, _next) => {
-    console.error('[SMBS API Error]', err);
-    res.status(err.status || 500).json({ error: err.message || 'Internal server error' });
+  app.use((err, req, res, _next) => {
+    console.error('[SMBS API Error]', {
+      method: req.method,
+      path: req.originalUrl,
+      message: err?.message,
+    });
+    if (res.headersSent) return;
+
+    if (err?.type === 'entity.parse.failed') {
+      return res.status(400).json({ error: 'Invalid JSON request body.' });
+    }
+
+    const status = Number(err?.status || err?.statusCode || 500);
+    const isServerError = status >= 500;
+    return res.status(status).json({
+      error: isServerError
+        ? 'Internal server error. Please try again later.'
+        : err?.message || 'Request failed.',
+    });
   });
 
   return app;

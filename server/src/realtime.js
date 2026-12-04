@@ -32,7 +32,7 @@ function createRealtimeHub(db) {
   }
 
   function startSupabaseListener() {
-    if (db.dialect !== 'postgres' || !isSupabaseStorageConfigured()) {
+    if (process.env.VERCEL || db.dialect !== 'postgres' || !isSupabaseStorageConfigured()) {
       return;
     }
 

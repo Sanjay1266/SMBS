@@ -29,8 +29,10 @@ async function api(path, options = {}) {
     cookieHeader = setCookie.split(';')[0];
   }
   const text = await res.text();
+  const contentType = res.headers.get('content-type') || '';
+  assert.match(contentType, /application\/json/i);
   const data = text ? JSON.parse(text) : null;
-  return { status: res.status, data };
+  return { status: res.status, data, contentType };
 }
 
 describe('SMBS Agro-Shop Full-Stack API', () => {
@@ -79,11 +81,50 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     });
     assert.equal(setupAgain.status, 403);
 
+    const emptyUser = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: '   ', password: 'test-password-123' }),
+    });
+    assert.equal(emptyUser.status, 400);
+    assert.equal(emptyUser.data.error, 'Username and password are required.');
+
+    const emptyPass = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'shopadmin', password: '' }),
+    });
+    assert.equal(emptyPass.status, 400);
+    assert.equal(emptyPass.data.error, 'Username and password are required.');
+
+    const badUser = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'unknownuser', password: 'test-password-123' }),
+    });
+    assert.equal(badUser.status, 401);
+    assert.equal(badUser.data.error, 'Invalid username or password.');
+
     const badLogin = await api('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username: 'shopadmin', password: 'wrong' }),
     });
     assert.equal(badLogin.status, 401);
+    assert.equal(badLogin.data.error, 'Invalid username or password.');
+
+    const missingRoute = await api('/api/auth/nonexistent', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    assert.equal(missingRoute.status, 404);
+    assert.match(missingRoute.data.error, /Auth endpoint not found/);
+
+    const malformedJsonRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: '{invalid-json',
+    });
+    assert.equal(malformedJsonRes.status, 400);
+    assert.match(malformedJsonRes.headers.get('content-type') || '', /application\/json/i);
+    const malformedJsonData = await malformedJsonRes.json();
+    assert.equal(malformedJsonData.error, 'Invalid JSON request body.');
 
     const login = await api('/api/auth/login', {
       method: 'POST',
@@ -91,6 +132,10 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     });
     assert.equal(login.status, 200);
     assert.equal(login.data.admin.username, 'shopadmin');
+
+    const me = await api('/api/auth/me');
+    assert.equal(me.status, 200);
+    assert.equal(me.data.admin.username, 'shopadmin');
   });
 
   it('creates products, records stock-in, creates customer, bills with edited price & credit, and settles in single attempt', async () => {
@@ -231,5 +276,30 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     assert.match(text, /event: connected/);
     assert.match(text, /"products"/);
     sseController.abort();
+
+    // 11. Verify logout clears session and blocks subsequent protected calls
+    const logout = await api('/api/auth/logout', { method: 'POST' });
+    assert.equal(logout.status, 200);
+    assert.equal(logout.data.ok, true);
+
+    const afterLogout = await api('/api/auth/me');
+    assert.equal(afterLogout.status, 401);
+
+    // 12. Verify database error returns clean 500 JSON without leaking internals
+    const origGet = db.get;
+    db.get = async () => {
+      throw new Error('FATAL: connection refused to internal-db-host:5432 password=secret');
+    };
+    try {
+      const dbErr = await api('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ username: 'shopadmin', password: 'test-password-123' }),
+      });
+      assert.equal(dbErr.status, 500);
+      assert.ok(!dbErr.data.error.includes('internal-db-host'));
+      assert.ok(!dbErr.data.error.includes('secret'));
+    } finally {
+      db.get = origGet;
+    }
   });
 });

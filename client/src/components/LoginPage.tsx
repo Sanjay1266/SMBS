@@ -20,7 +20,21 @@ export function LoginPage({ needsSetup, onLoggedIn }: LoginPageProps) {
     e.preventDefault();
     setError('');
 
+    const trimmedUsername = username.trim();
+    if (!trimmedUsername) {
+      setError('Username is required.');
+      return;
+    }
+    if (!password) {
+      setError('Password is required.');
+      return;
+    }
+
     if (needsSetup) {
+      if (trimmedUsername.length < 3) {
+        setError('Username must be at least 3 characters.');
+        return;
+      }
       if (password.length < 6) {
         setError('Password must be at least 6 characters.');
         return;
@@ -34,7 +48,9 @@ export function LoginPage({ needsSetup, onLoggedIn }: LoginPageProps) {
     setLoading(true);
     try {
       const endpoint = needsSetup ? '/api/auth/setup' : '/api/auth/login';
-      const body = needsSetup ? { username, displayName, password } : { username, password };
+      const body = needsSetup
+        ? { username: trimmedUsername, displayName: displayName.trim(), password }
+        : { username: trimmedUsername, password };
       const res = await apiFetch<{ admin: AdminUser }>(endpoint, {
         method: 'POST',
         body: JSON.stringify(body),

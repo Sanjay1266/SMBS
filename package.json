@@ -8,6 +8,7 @@
     "dev:client": "npm --prefix client run dev",
     "dev": "node scripts/dev.js",
     "build": "npm --prefix client run build",
+    "vercel-build": "npm --prefix client install && npm run build",
     "start": "node server/src/index.js",
     "db:migrate": "node scripts/migrate-to-supabase.js",
     "test:api": "node --test server/tests/api.test.js"
