@@ -281,12 +281,60 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     assert.equal(matchByName.data.matches[0].id, customer.id);
     assert.equal(matchByName.data.matches[0].match_reason, 'Same Name');
 
-    // 4. Credit sale (not paid now) with edited unit price 480 instead of fixed 500, qty 2 => 960
+    // 4. DB-enforced amount validation checks on sales (product cost=400, fixed=500)
+    const belowCostSale = await api('/api/sales', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        payment_method: 'CASH',
+        items: [{ product_id: product.id, qty: 1, sold_price: 350 }],
+      }),
+    });
+    assert.equal(belowCostSale.status, 400);
+    assert.match(belowCostSale.data.error, /below cost price/i);
+
+    const aboveMaxSale = await api('/api/sales', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        payment_method: 'CASH',
+        items: [{ product_id: product.id, qty: 1, sold_price: 5000 }],
+      }),
+    });
+    assert.equal(aboveMaxSale.status, 400);
+    assert.match(aboveMaxSale.data.error, /outside database allowed range/i);
+
+    const excessiveDiscount = await api('/api/sales', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        payment_method: 'CASH',
+        discount_amount: 150,
+        items: [{ product_id: product.id, qty: 1, sold_price: 500 }],
+      }),
+    });
+    assert.equal(excessiveDiscount.status, 400);
+    assert.match(excessiveDiscount.data.error, /below database minimum/i);
+
+    const mismatchTotal = await api('/api/sales', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        payment_method: 'CASH',
+        expected_total: 999,
+        items: [{ product_id: product.id, qty: 1, sold_price: 500 }],
+      }),
+    });
+    assert.equal(mismatchTotal.status, 400);
+    assert.match(mismatchTotal.data.error, /Bill total mismatch/i);
+
+    // 4b. Credit sale (not paid now) with edited unit price 480 instead of fixed 500, qty 2 => 960
     const creditSale = await api('/api/sales', {
       method: 'POST',
       body: JSON.stringify({
         customer_id: customer.id,
         payment_method: 'CREDIT',
+        expected_total: 960,
         items: [{ product_id: product.id, qty: 2, sold_price: 480 }],
       }),
     });
@@ -334,12 +382,34 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     assert.equal(settle.data.payment.amount, 1260);
     assert.equal(settle.data.payment.is_full_settlement, 1);
 
-    // 8. Verify dashboard totals
+    // 8. Verify dashboard totals & multi-day day-wise sales report
     const dash = await api('/api/dashboard');
     assert.equal(dash.status, 200);
     assert.equal(dash.data.overview.total_outstanding_balance, 0);
     assert.equal(dash.data.today.gpay_collected, 200);
     assert.equal(dash.data.today.cash_settled, 1260);
+
+    // Backdate the first credit sale to a previous day so report groups across 2 distinct days
+    await db.run("UPDATE sales SET created_at = '2026-12-01 10:00:00' WHERE id = ?", creditSale.data.sale.id);
+
+    const dailyReport = await api('/api/reports/daily?all=1');
+    assert.equal(dailyReport.status, 200);
+    assert.equal(dailyReport.data.days.length, 2);
+    assert.equal(dailyReport.data.summary.bill_count, 2);
+    assert.equal(dailyReport.data.summary.total_sales, 1460);
+    assert.equal(dailyReport.data.summary.total_collected, 1460);
+
+    const dec1Row = dailyReport.data.days.find((d) => d.date === '2026-12-01');
+    assert.ok(dec1Row);
+    assert.equal(dec1Row.bill_count, 1);
+    assert.equal(dec1Row.total_sales, 960);
+    assert.equal(dec1Row.credit_given, 960);
+    assert.equal(dec1Row.estimated_profit, 140); // 2 * (480 - 410)
+
+    const dayDetail = await api('/api/reports/day/2026-12-01');
+    assert.equal(dayDetail.status, 200);
+    assert.equal(dayDetail.data.sales.length, 1);
+    assert.equal(dayDetail.data.sales[0].id, creditSale.data.sale.id);
 
     // 9. Verify product image_url update and DB-backed search suggestions
     const imgUpdate = await api(`/api/products/${product.id}`, {

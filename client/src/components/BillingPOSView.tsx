@@ -40,6 +40,23 @@ interface BillingPOSViewProps {
 
 const CATEGORIES = ['ALL', 'Pesticide', 'Insecticide', 'Fertilizer', 'Herbicide', 'Fungicide', 'Seeds', 'Other'];
 
+function round2(n: number) {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function getProductPriceBounds(product: Product) {
+  const fixedPrice = round2(product.selling_price);
+  const costPrice = round2(product.cost_price || 0);
+  const minAllowed =
+    costPrice > 0
+      ? Math.min(costPrice, fixedPrice)
+      : fixedPrice > 0
+      ? round2(fixedPrice * 0.7)
+      : 0;
+  const maxAllowed = round2(Math.max(fixedPrice * 1.5, fixedPrice + 200));
+  return { fixedPrice, costPrice, minAllowed, maxAllowed };
+}
+
 export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps) {
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -269,12 +286,57 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
   const subtotal = useMemo(() => {
     return cart.reduce((sum, line) => {
       const rate = Math.max(0, Number(line.soldPrice) || 0);
-      return sum + line.qty * rate;
+      return round2(sum + line.qty * rate);
     }, 0);
   }, [cart]);
 
-  const discountVal = Math.min(subtotal, Math.max(0, Number(discount) || 0));
-  const billTotal = Math.max(0, Math.round((subtotal - discountVal) * 100) / 100);
+  const minAllowedBillTotal = useMemo(() => {
+    return cart.reduce((sum, line) => {
+      const { minAllowed } = getProductPriceBounds(line.product);
+      return round2(sum + line.qty * minAllowed);
+    }, 0);
+  }, [cart]);
+
+  const rawDiscountNum = Number(discount || 0);
+  const discountVal = Math.max(0, round2(Number.isFinite(rawDiscountNum) ? rawDiscountNum : 0));
+  const maxAllowedDiscount = Math.max(0, round2(subtotal - minAllowedBillTotal));
+  const billTotal = Math.max(0, round2(subtotal - Math.min(discountVal, subtotal)));
+
+  const validationError = useMemo(() => {
+    for (const line of cart) {
+      const rate = Number(line.soldPrice);
+      const { fixedPrice, costPrice, minAllowed, maxAllowed } = getProductPriceBounds(line.product);
+      if (
+        line.soldPrice === '' ||
+        !Number.isFinite(rate) ||
+        rate < 0 ||
+        (fixedPrice > 0 && rate <= 0)
+      ) {
+        return `Enter a valid selling rate for ${line.product.name}.`;
+      }
+      if (rate < minAllowed || rate > maxAllowed) {
+        return costPrice > 0 && rate < costPrice
+          ? `${line.product.name}: rate ₹${rate} cannot be below DB cost price (₹${costPrice}).`
+          : `${line.product.name}: rate ₹${rate} must be within ₹${minAllowed} – ₹${maxAllowed}.`;
+      }
+    }
+    if (discount !== '' && (!Number.isFinite(rawDiscountNum) || rawDiscountNum < 0)) {
+      return 'Discount cannot be negative.';
+    }
+    if (discountVal > subtotal) {
+      return `Discount (${formatCurrency(discountVal)}) cannot exceed subtotal (${formatCurrency(subtotal)}).`;
+    }
+    if (cart.length > 0 && billTotal < minAllowedBillTotal) {
+      return `Bill total (${formatCurrency(billTotal)}) cannot go below DB minimum (${formatCurrency(minAllowedBillTotal)}). Max discount: ${formatCurrency(maxAllowedDiscount)}.`;
+    }
+    if (paymentMethod === 'PARTIAL_CASH' || paymentMethod === 'PARTIAL_GPAY') {
+      const partialNum = Number(partialPaid || 0);
+      if (!Number.isFinite(partialNum) || partialNum <= 0 || partialNum >= billTotal) {
+        return `Partial payment must be more than ₹0 and less than ${formatCurrency(billTotal)}.`;
+      }
+    }
+    return '';
+  }, [cart, discount, rawDiscountNum, discountVal, subtotal, billTotal, minAllowedBillTotal, maxAllowedDiscount, paymentMethod, partialPaid]);
 
   let paidNow = billTotal;
   let creditAdded = 0;
@@ -284,8 +346,8 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
     creditAdded = billTotal;
   } else if (paymentMethod === 'PARTIAL_CASH' || paymentMethod === 'PARTIAL_GPAY') {
     const p = Math.min(billTotal, Math.max(0, Number(partialPaid) || 0));
-    paidNow = Math.round(p * 100) / 100;
-    creditAdded = Math.max(0, Math.round((billTotal - paidNow) * 100) / 100);
+    paidNow = round2(p);
+    creditAdded = Math.max(0, round2(billTotal - paidNow));
   }
 
   function openQuickNewCustomer(prefillFromWalkIn = false) {
@@ -346,6 +408,10 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
       setError('Add at least one item to the bill.');
       return;
     }
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
     if (creditAdded > 0 && !selectedCustomerId) {
       setError('Select or create a customer to record unpaid/credit balance.');
       return;
@@ -364,6 +430,7 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
         payment_method: paymentMethod,
         paid_amount: paymentMethod === 'PARTIAL_CASH' || paymentMethod === 'PARTIAL_GPAY' ? paidNow : undefined,
         discount_amount: discountVal,
+        expected_total: billTotal,
         notes: combinedNotes,
         items: cart.map((line) => ({
           product_id: line.product.id,
@@ -770,14 +837,24 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
               </div>
             ) : (
               cart.map((line) => {
-                const rate = Math.max(0, Number(line.soldPrice) || 0);
-                const lineTotal = line.qty * rate;
-                const priceEdited = rate !== line.product.selling_price;
+                const rate = Number(line.soldPrice);
+                const safeRate = Number.isFinite(rate) && rate >= 0 ? rate : 0;
+                const lineTotal = round2(line.qty * safeRate);
+                const priceEdited = safeRate !== line.product.selling_price;
+                const { fixedPrice, minAllowed, maxAllowed } = getProductPriceBounds(line.product);
+                const rateInvalid =
+                  line.soldPrice === '' ||
+                  !Number.isFinite(rate) ||
+                  rate < minAllowed ||
+                  rate > maxAllowed ||
+                  (fixedPrice > 0 && rate <= 0);
 
                 return (
                   <div
                     key={line.product.id}
-                    className="p-3 rounded-xl border border-stone-200 bg-white space-y-2"
+                    className={`p-3 rounded-xl border bg-white space-y-2 ${
+                      rateInvalid ? 'border-red-300 bg-red-50/30' : 'border-stone-200'
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -837,12 +914,24 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                         </label>
                         <input
                           type="number"
-                          min="0"
+                          min={minAllowed}
+                          max={maxAllowed}
                           step="any"
                           value={line.soldPrice}
                           onChange={(e) => updateSoldPrice(line.product.id, e.target.value)}
-                          className="w-full mt-0.5 px-2.5 py-1 rounded-lg border border-stone-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                          className={`w-full mt-0.5 px-2.5 py-1 rounded-lg border text-xs font-semibold focus:outline-none focus:ring-2 ${
+                            rateInvalid
+                              ? 'border-red-400 text-red-700 focus:ring-red-500'
+                              : 'border-stone-300 focus:ring-emerald-600'
+                          }`}
                         />
+                        <span
+                          className={`block text-[10px] mt-0.5 ${
+                            rateInvalid ? 'text-red-600 font-semibold' : 'text-stone-400'
+                          }`}
+                        >
+                          Range: {formatCurrency(minAllowed)}–{formatCurrency(maxAllowed)}
+                        </span>
                       </div>
 
                       <div className="text-right">
@@ -1008,9 +1097,16 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
             )}
           </div>
 
+          {validationError && cart.length > 0 && (
+            <div className="flex items-center gap-2 bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-xs font-medium">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{validationError}</span>
+            </div>
+          )}
+
           <button
             type="button"
-            disabled={submitting || cart.length === 0}
+            disabled={submitting || cart.length === 0 || Boolean(validationError)}
             onClick={handleCheckout}
             className="w-full py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold shadow-sm transition cursor-pointer"
           >

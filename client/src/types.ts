@@ -180,3 +180,49 @@ export interface DashboardData {
   topDebtors: Customer[];
   recentSales: Sale[];
 }
+
+export interface DailyReportRow {
+  date: string;
+  bill_count: number;
+  items_qty: number;
+  subtotal: number;
+  discount_total: number;
+  total_sales: number;
+  cash_sales: number;
+  gpay_sales: number;
+  credit_given: number;
+  settlement_count: number;
+  cash_settled: number;
+  gpay_settled: number;
+  total_settled: number;
+  total_cash_received: number;
+  total_gpay_received: number;
+  total_collected: number;
+  estimated_profit: number;
+}
+
+export interface DailyReportSummary {
+  days_with_activity: number;
+  bill_count: number;
+  total_sales: number;
+  cash_sales: number;
+  gpay_sales: number;
+  credit_given: number;
+  total_settled: number;
+  total_cash_received: number;
+  total_gpay_received: number;
+  total_collected: number;
+  estimated_profit: number;
+}
+
+export interface DailyReportResponse {
+  range: { from: string | null; to: string | null; all: boolean };
+  summary: DailyReportSummary;
+  days: DailyReportRow[];
+}
+
+export interface DayDetailResponse {
+  date: string;
+  sales: Sale[];
+  settlements: (CustomerPayment & { customer_name: string; customer_phone: string })[];
+}

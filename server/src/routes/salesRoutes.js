@@ -4,6 +4,19 @@ function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
 
+function getProductPriceBounds(product) {
+  const fixedPrice = round2(product.selling_price);
+  const costPrice = round2(product.cost_price || 0);
+  const minAllowed =
+    costPrice > 0
+      ? Math.min(costPrice, fixedPrice)
+      : fixedPrice > 0
+      ? round2(fixedPrice * 0.7)
+      : 0;
+  const maxAllowed = round2(Math.max(fixedPrice * 1.5, fixedPrice + 200));
+  return { fixedPrice, costPrice, minAllowed, maxAllowed };
+}
+
 function normalizeSaleRow(s) {
   if (!s) return s;
   return {
@@ -150,6 +163,7 @@ function createSalesRouter(db) {
         const requestedQtyByProduct = new Map();
         const preparedItems = [];
         let subtotal = 0;
+        let minAllowedBillTotal = 0;
 
         for (const rawItem of itemsInput) {
           const productId = Number(rawItem.product_id);
@@ -181,31 +195,75 @@ function createSalesRouter(db) {
           }
           requestedQtyByProduct.set(productId, nextTotalRequested);
 
+          const { fixedPrice, costPrice, minAllowed, maxAllowed } = getProductPriceBounds(product);
           const soldPrice =
             rawItem.sold_price !== undefined && rawItem.sold_price !== null && rawItem.sold_price !== ''
               ? round2(rawItem.sold_price)
-              : round2(product.selling_price);
+              : fixedPrice;
 
-          if (!Number.isFinite(soldPrice) || soldPrice < 0) {
-            const err = new Error(`Invalid selling price for ${product.name}.`);
+          if (!Number.isFinite(soldPrice) || soldPrice < 0 || (fixedPrice > 0 && soldPrice <= 0)) {
+            const err = new Error(`Selling price for ${product.name} must be greater than zero.`);
+            err.status = 400;
+            throw err;
+          }
+
+          if (soldPrice < minAllowed || soldPrice > maxAllowed) {
+            const reason =
+              costPrice > 0 && soldPrice < costPrice
+                ? `below cost price (₹${costPrice})`
+                : `outside database allowed range (₹${minAllowed} – ₹${maxAllowed}, fixed rate ₹${fixedPrice})`;
+            const err = new Error(`Invalid selling amount for ${product.name}: ₹${soldPrice} is ${reason}.`);
             err.status = 400;
             throw err;
           }
 
           const lineTotal = round2(qty * soldPrice);
           subtotal = round2(subtotal + lineTotal);
+          minAllowedBillTotal = round2(minAllowedBillTotal + round2(qty * minAllowed));
 
           preparedItems.push({
             product,
             qty,
-            fixedPrice: round2(product.selling_price),
+            fixedPrice,
             soldPrice,
             lineTotal,
           });
         }
 
-        const effectiveDiscount = Math.min(discountAmount, subtotal);
+        const rawDiscount = Number(body.discount_amount ?? 0);
+        if (!Number.isFinite(rawDiscount) || rawDiscount < 0) {
+          const err = new Error('Discount amount cannot be negative.');
+          err.status = 400;
+          throw err;
+        }
+        if (discountAmount > subtotal) {
+          const err = new Error(`Discount (₹${discountAmount}) cannot exceed subtotal (₹${subtotal}).`);
+          err.status = 400;
+          throw err;
+        }
+
+        const effectiveDiscount = discountAmount;
         const totalAmount = Math.max(0, round2(subtotal - effectiveDiscount));
+
+        if (totalAmount < minAllowedBillTotal) {
+          const maxAllowedDiscount = Math.max(0, round2(subtotal - minAllowedBillTotal));
+          const err = new Error(
+            `Bill total after discount (₹${totalAmount}) cannot go below database minimum (₹${minAllowedBillTotal}). Max allowed discount is ₹${maxAllowedDiscount}.`
+          );
+          err.status = 400;
+          throw err;
+        }
+
+        if (body.expected_total !== undefined && body.expected_total !== null) {
+          const expectedTotal = round2(body.expected_total);
+          if (!Number.isFinite(expectedTotal) || Math.abs(expectedTotal - totalAmount) > 0.05) {
+            const err = new Error(
+              `Bill total mismatch (submitted ₹${expectedTotal}, database computed ₹${totalAmount}). Please refresh and retry.`
+            );
+            err.status = 400;
+            throw err;
+          }
+        }
 
         let cashPaid = 0;
         let gpayPaid = 0;
@@ -222,8 +280,10 @@ function createSalesRouter(db) {
           creditAmount = totalAmount;
         } else if (paymentMethod === 'PARTIAL_CASH' || paymentMethod === 'PARTIAL_GPAY') {
           const partialPaid = round2(body.paid_amount ?? 0);
-          if (!Number.isFinite(partialPaid) || partialPaid < 0 || partialPaid > totalAmount) {
-            const err = new Error('Partial payment amount must be between 0 and bill total.');
+          if (!Number.isFinite(partialPaid) || partialPaid <= 0 || partialPaid >= totalAmount) {
+            const err = new Error(
+              `Partial payment amount must be greater than ₹0 and less than bill total (₹${totalAmount}).`
+            );
             err.status = 400;
             throw err;
           }

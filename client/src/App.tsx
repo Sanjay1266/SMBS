@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  CalendarDays,
   LayoutDashboard,
   LogOut,
   Package,
@@ -17,10 +18,11 @@ import { BillingPOSView } from './components/BillingPOSView';
 import { InventoryView } from './components/InventoryView';
 import { CustomersView } from './components/CustomersView';
 import { SalesHistoryView } from './components/SalesHistoryView';
+import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
 import { useRealtimeRefresh, useRealtimeStream } from './hooks/useRealtimeSync';
 
-type Tab = 'dashboard' | 'pos' | 'inventory' | 'customers' | 'sales' | 'settings';
+type Tab = 'dashboard' | 'pos' | 'inventory' | 'customers' | 'sales' | 'reports' | 'settings';
 
 export default function App() {
   const [admin, setAdmin] = useState<AdminUser | null>(null);
@@ -112,6 +114,7 @@ export default function App() {
     { id: 'inventory', label: 'Inventory (In/Out)', icon: Package },
     { id: 'customers', label: 'Customers & Credit', icon: Users },
     { id: 'sales', label: 'Sales History', icon: Receipt },
+    { id: 'reports', label: 'Daily Reports', icon: CalendarDays },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
@@ -193,6 +196,9 @@ export default function App() {
           )}
           {activeTab === 'sales' && (
             <SalesHistoryView settings={settings} realtimeEvent={realtimeEvent} />
+          )}
+          {activeTab === 'reports' && (
+            <ReportsView settings={settings} realtimeEvent={realtimeEvent} />
           )}
           {activeTab === 'settings' && (
             <SettingsView admin={admin} settings={settings} onSettingsUpdated={setSettings} />
