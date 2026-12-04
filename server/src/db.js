@@ -2,8 +2,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
+const { Pool } = require('pg');
 
 const DEFAULT_DATA_DIR = path.resolve(__dirname, '../../data');
+const SUPABASE_SCHEMA_PATH = path.resolve(__dirname, '../../supabase/schema.sql');
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -20,17 +22,64 @@ function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 
-function createDatabase(dbPathOverride) {
+function toPgSql(sql) {
+  let idx = 0;
+  return sql.replace(/\?/g, () => `$${++idx}`);
+}
+
+const PG_ID_INSERT_TABLES = new Set([
+  'admins',
+  'products',
+  'stock_movements',
+  'customers',
+  'sales',
+  'sale_items',
+  'customer_payments',
+]);
+
+function maybeAddReturningId(sql) {
+  const match = sql.match(/^\s*INSERT\s+INTO\s+(?:public\.)?([a-zA-Z_][a-zA-Z0-9_]*)/i);
+  if (!match) return sql;
+  const tableName = match[1].toLowerCase();
+  if (!PG_ID_INSERT_TABLES.has(tableName) || /\bRETURNING\b/i.test(sql)) {
+    return sql;
+  }
+  return `${sql.trim().replace(/;$/, '')} RETURNING id`;
+}
+
+function wrapSqliteClient(sqliteDb) {
+  return {
+    dialect: 'sqlite',
+    async get(sql, ...params) {
+      return sqliteDb.prepare(sql).get(...params);
+    },
+    async all(sql, ...params) {
+      return sqliteDb.prepare(sql).all(...params);
+    },
+    async run(sql, ...params) {
+      const info = sqliteDb.prepare(sql).run(...params);
+      return {
+        lastInsertRowid: info.lastInsertRowid !== undefined ? Number(info.lastInsertRowid) : undefined,
+        changes: Number(info.changes || 0),
+      };
+    },
+    async exec(sql) {
+      sqliteDb.exec(sql);
+    },
+  };
+}
+
+function createSqliteAdapter(dbPathOverride) {
   const dbPath = dbPathOverride || process.env.SMBS_DB_PATH || path.join(DEFAULT_DATA_DIR, 'smbs.db');
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   }
 
-  const db = new DatabaseSync(dbPath);
-  db.exec('PRAGMA journal_mode = WAL;');
-  db.exec('PRAGMA foreign_keys = ON;');
+  const sqliteDb = new DatabaseSync(dbPath);
+  sqliteDb.exec('PRAGMA journal_mode = WAL;');
+  sqliteDb.exec('PRAGMA foreign_keys = ON;');
 
-  db.exec(`
+  sqliteDb.exec(`
     CREATE TABLE IF NOT EXISTS admins (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -70,6 +119,7 @@ function createDatabase(dbPathOverride) {
       selling_price REAL NOT NULL CHECK (selling_price >= 0),
       stock_qty REAL NOT NULL DEFAULT 0 CHECK (stock_qty >= 0),
       low_stock_threshold REAL NOT NULL DEFAULT 5 CHECK (low_stock_threshold >= 0),
+      image_url TEXT NOT NULL DEFAULT '',
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -151,135 +201,262 @@ function createDatabase(dbPathOverride) {
     CREATE INDEX IF NOT EXISTS idx_customer_payments_customer ON customer_payments(customer_id, created_at DESC);
   `);
 
-  seedDefaults(db);
-  return db;
+  const productCols = sqliteDb.prepare('PRAGMA table_info(products)').all();
+  if (!productCols.some((c) => c.name === 'image_url')) {
+    sqliteDb.exec("ALTER TABLE products ADD COLUMN image_url TEXT NOT NULL DEFAULT '';");
+  }
+
+  const base = wrapSqliteClient(sqliteDb);
+  const adapter = {
+    ...base,
+    rawSqlite: sqliteDb,
+    async transaction(fn) {
+      sqliteDb.exec('BEGIN IMMEDIATE');
+      try {
+        const res = await fn(base);
+        sqliteDb.exec('COMMIT');
+        return res;
+      } catch (err) {
+        try {
+          sqliteDb.exec('ROLLBACK');
+        } catch {
+          // ignore rollback error
+        }
+        throw err;
+      }
+    },
+    async close() {
+      sqliteDb.close();
+    },
+  };
+
+  seedDefaultsSync(sqliteDb);
+  return adapter;
 }
 
-function seedDefaults(db) {
-  const adminCount = db.prepare('SELECT COUNT(*) AS count FROM admins').get().count;
+function wrapPgRunner(runner) {
+  return {
+    dialect: 'postgres',
+    async get(sql, ...params) {
+      const res = await runner.query(toPgSql(sql), params);
+      return res.rows[0];
+    },
+    async all(sql, ...params) {
+      const res = await runner.query(toPgSql(sql), params);
+      return res.rows;
+    },
+    async run(sql, ...params) {
+      const preparedSql = maybeAddReturningId(toPgSql(sql));
+      const res = await runner.query(preparedSql, params);
+      return {
+        lastInsertRowid: res.rows[0]?.id !== undefined ? Number(res.rows[0].id) : undefined,
+        changes: Number(res.rowCount || 0),
+      };
+    },
+    async exec(sql) {
+      await runner.query(sql);
+    },
+  };
+}
+
+function buildPoolConfig(connectionString) {
+  const isLocal =
+    connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
+  const ssl = isLocal ? false : { rejectUnauthorized: false };
+
+  const match = connectionString.match(/^postgres(?:ql)?:\/\/([^:]+):(.+)@([^@/]+)\/([^?]+)(?:\?(.*))?$/);
+  if (match) {
+    const [, user, rawPass, hostPort, database] = match;
+    const [host, portStr] = hostPort.split(':');
+    let password = rawPass;
+    if (/%[0-9A-Fa-f]{2}/.test(rawPass)) {
+      try {
+        password = decodeURIComponent(rawPass);
+      } catch {
+        password = rawPass;
+      }
+    }
+    return {
+      user,
+      password,
+      host,
+      port: portStr ? Number(portStr) : 5432,
+      database,
+      ssl,
+    };
+  }
+
+  return { connectionString, ssl };
+}
+
+async function createPostgresDatabase(connectionString) {
+  const pool = new Pool(buildPoolConfig(connectionString));
+
+  // Ensure schema exists on Supabase Postgres
+  if (fs.existsSync(SUPABASE_SCHEMA_PATH)) {
+    const schemaSql = fs.readFileSync(SUPABASE_SCHEMA_PATH, 'utf8');
+    await pool.query(schemaSql);
+  }
+
+  const base = wrapPgRunner(pool);
+  const adapter = {
+    ...base,
+    pool,
+    async transaction(fn) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const txRunner = wrapPgRunner(client);
+        const result = await fn(txRunner);
+        await client.query('COMMIT');
+        return result;
+      } catch (err) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          // ignore rollback error
+        }
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    async close() {
+      await pool.end();
+    },
+  };
+
+  await seedDefaultsAsync(adapter);
+  return adapter;
+}
+
+function getStarterProducts() {
+  return [
+    {
+      name: 'Confidor Super (Imidacloprid 30.5% SC)',
+      category: 'Insecticide',
+      brand: 'Bayer',
+      sku: 'INS-101',
+      unit: 'Bottle',
+      pack_size: '250 ml',
+      batch_no: 'B26-041',
+      expiry_date: '2028-03-31',
+      cost_price: 420,
+      selling_price: 510,
+      stock_qty: 28,
+      low_stock_threshold: 6,
+    },
+    {
+      name: 'Coragen (Chlorantraniliprole 18.5% SC)',
+      category: 'Insecticide',
+      brand: 'FMC',
+      sku: 'INS-102',
+      unit: 'Bottle',
+      pack_size: '150 ml',
+      batch_no: 'F26-119',
+      expiry_date: '2028-06-30',
+      cost_price: 1450,
+      selling_price: 1680,
+      stock_qty: 14,
+      low_stock_threshold: 5,
+    },
+    {
+      name: 'NeemAzal Botanical Pesticide',
+      category: 'Pesticide',
+      brand: 'EID Parry',
+      sku: 'PES-201',
+      unit: 'Litre',
+      pack_size: '1 Litre',
+      batch_no: 'P26-088',
+      expiry_date: '2027-11-30',
+      cost_price: 620,
+      selling_price: 750,
+      stock_qty: 18,
+      low_stock_threshold: 5,
+    },
+    {
+      name: 'IFFCO Nano Urea Liquid',
+      category: 'Fertilizer',
+      brand: 'IFFCO',
+      sku: 'FER-301',
+      unit: 'Bottle',
+      pack_size: '500 ml',
+      batch_no: 'U26-712',
+      expiry_date: '2028-09-30',
+      cost_price: 205,
+      selling_price: 240,
+      stock_qty: 45,
+      low_stock_threshold: 10,
+    },
+    {
+      name: 'DAP 18-46-0 Granular Fertilizer',
+      category: 'Fertilizer',
+      brand: 'Coromandel',
+      sku: 'FER-302',
+      unit: 'Bag',
+      pack_size: '50 Kg',
+      batch_no: 'D26-504',
+      expiry_date: '2029-01-31',
+      cost_price: 1280,
+      selling_price: 1350,
+      stock_qty: 22,
+      low_stock_threshold: 8,
+    },
+    {
+      name: 'Roundup (Glyphosate 41% SL)',
+      category: 'Herbicide',
+      brand: 'Bayer',
+      sku: 'HRB-401',
+      unit: 'Litre',
+      pack_size: '1 Litre',
+      batch_no: 'R26-205',
+      expiry_date: '2028-04-30',
+      cost_price: 390,
+      selling_price: 470,
+      stock_qty: 4,
+      low_stock_threshold: 6,
+    },
+  ];
+}
+
+function seedDefaultsSync(sqliteDb) {
+  const adminCount = sqliteDb.prepare('SELECT COUNT(*) AS count FROM admins').get().count;
   let adminId = null;
   if (adminCount === 0) {
     const envUser = String(process.env.SMBS_ADMIN_USER || 'admin').trim();
     const envPass = String(process.env.SMBS_ADMIN_PASS || '');
     if (envUser && envPass) {
-      const info = db
+      const info = sqliteDb
         .prepare('INSERT INTO admins (username, display_name, password_hash) VALUES (?, ?, ?)')
         .run(envUser, 'Shop Admin', hashPassword(envPass));
       adminId = Number(info.lastInsertRowid);
     }
   } else {
-    adminId = db.prepare('SELECT id FROM admins ORDER BY id ASC LIMIT 1').get().id;
+    adminId = sqliteDb.prepare('SELECT id FROM admins ORDER BY id ASC LIMIT 1').get().id;
   }
 
-  db.prepare('INSERT OR IGNORE INTO shop_settings (id) VALUES (1)').run();
+  sqliteDb.prepare('INSERT OR IGNORE INTO shop_settings (id) VALUES (1)').run();
 
   if (process.env.SMBS_SEED_DEMO !== '1') {
     return;
   }
 
-  const productCount = db.prepare('SELECT COUNT(*) AS count FROM products').get().count;
+  const productCount = sqliteDb.prepare('SELECT COUNT(*) AS count FROM products').get().count;
   if (productCount === 0) {
-    const starterProducts = [
-      {
-        name: 'Confidor Super (Imidacloprid 30.5% SC)',
-        category: 'Insecticide',
-        brand: 'Bayer',
-        sku: 'INS-101',
-        unit: 'Bottle',
-        pack_size: '250 ml',
-        batch_no: 'B26-041',
-        expiry_date: '2028-03-31',
-        cost_price: 420,
-        selling_price: 510,
-        stock_qty: 28,
-        low_stock_threshold: 6,
-      },
-      {
-        name: 'Coragen (Chlorantraniliprole 18.5% SC)',
-        category: 'Insecticide',
-        brand: 'FMC',
-        sku: 'INS-102',
-        unit: 'Bottle',
-        pack_size: '150 ml',
-        batch_no: 'F26-119',
-        expiry_date: '2028-06-30',
-        cost_price: 1450,
-        selling_price: 1680,
-        stock_qty: 14,
-        low_stock_threshold: 5,
-      },
-      {
-        name: 'NeemAzal Botanical Pesticide',
-        category: 'Pesticide',
-        brand: 'EID Parry',
-        sku: 'PES-201',
-        unit: 'Litre',
-        pack_size: '1 Litre',
-        batch_no: 'P26-088',
-        expiry_date: '2027-11-30',
-        cost_price: 620,
-        selling_price: 750,
-        stock_qty: 18,
-        low_stock_threshold: 5,
-      },
-      {
-        name: 'IFFCO Nano Urea Liquid',
-        category: 'Fertilizer',
-        brand: 'IFFCO',
-        sku: 'FER-301',
-        unit: 'Bottle',
-        pack_size: '500 ml',
-        batch_no: 'U26-712',
-        expiry_date: '2028-09-30',
-        cost_price: 205,
-        selling_price: 240,
-        stock_qty: 45,
-        low_stock_threshold: 10,
-      },
-      {
-        name: 'DAP 18-46-0 Granular Fertilizer',
-        category: 'Fertilizer',
-        brand: 'Coromandel',
-        sku: 'FER-302',
-        unit: 'Bag',
-        pack_size: '50 Kg',
-        batch_no: 'D26-504',
-        expiry_date: '2029-01-31',
-        cost_price: 1280,
-        selling_price: 1350,
-        stock_qty: 22,
-        low_stock_threshold: 8,
-      },
-      {
-        name: 'Roundup (Glyphosate 41% SL)',
-        category: 'Herbicide',
-        brand: 'Bayer',
-        sku: 'HRB-401',
-        unit: 'Litre',
-        pack_size: '1 Litre',
-        batch_no: 'R26-205',
-        expiry_date: '2028-04-30',
-        cost_price: 390,
-        selling_price: 470,
-        stock_qty: 4,
-        low_stock_threshold: 6,
-      },
-    ];
-
-    const insertProd = db.prepare(`
+    const insertProd = sqliteDb.prepare(`
       INSERT INTO products (
         name, category, brand, sku, unit, pack_size, batch_no, expiry_date,
         cost_price, selling_price, stock_qty, low_stock_threshold
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const insertMove = db.prepare(`
+    const insertMove = sqliteDb.prepare(`
       INSERT INTO stock_movements (
         product_id, movement_type, qty_change, qty_after, unit_cost,
         reference_type, supplier_or_note, created_by
       ) VALUES (?, 'IN', ?, ?, ?, 'OPENING_STOCK', 'Initial shop inventory', ?)
     `);
 
-    for (const p of starterProducts) {
+    for (const p of getStarterProducts()) {
       const res = insertProd.run(
         p.name, p.category, p.brand, p.sku, p.unit, p.pack_size,
         p.batch_no, p.expiry_date, p.cost_price, p.selling_price,
@@ -289,9 +466,9 @@ function seedDefaults(db) {
     }
   }
 
-  const customerCount = db.prepare('SELECT COUNT(*) AS count FROM customers').get().count;
+  const customerCount = sqliteDb.prepare('SELECT COUNT(*) AS count FROM customers').get().count;
   if (customerCount === 0) {
-    db.prepare(`
+    sqliteDb.prepare(`
       INSERT INTO customers (name, phone, address, notes)
       VALUES
         ('Sample Customer 1', '9000000001', 'Plot 14, Demo Road', 'Sample credit account'),
@@ -300,25 +477,76 @@ function seedDefaults(db) {
   }
 }
 
-function runInTransaction(db, fn) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (err) {
-    try {
-      db.exec('ROLLBACK');
-    } catch {
-      // ignore rollback errors
+async function seedDefaultsAsync(db) {
+  const adminRow = await db.get('SELECT COUNT(*) AS count FROM admins');
+  let adminId = null;
+  if (Number(adminRow.count) === 0) {
+    const envUser = String(process.env.SMBS_ADMIN_USER || 'admin').trim();
+    const envPass = String(process.env.SMBS_ADMIN_PASS || '');
+    if (envUser && envPass) {
+      const info = await db.run(
+        'INSERT INTO admins (username, display_name, password_hash) VALUES (?, ?, ?)',
+        envUser,
+        'Shop Admin',
+        hashPassword(envPass)
+      );
+      adminId = info.lastInsertRowid;
     }
-    throw err;
+  } else {
+    const first = await db.get('SELECT id FROM admins ORDER BY id ASC LIMIT 1');
+    adminId = first?.id || null;
   }
+
+  await db.run('INSERT INTO shop_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING');
+
+  if (process.env.SMBS_SEED_DEMO !== '1') {
+    return;
+  }
+
+  const prodRow = await db.get('SELECT COUNT(*) AS count FROM products');
+  if (Number(prodRow.count) === 0) {
+    for (const p of getStarterProducts()) {
+      const res = await db.run(
+        `INSERT INTO products (
+          name, category, brand, sku, unit, pack_size, batch_no, expiry_date,
+          cost_price, selling_price, stock_qty, low_stock_threshold
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        p.name, p.category, p.brand, p.sku, p.unit, p.pack_size,
+        p.batch_no, p.expiry_date, p.cost_price, p.selling_price,
+        p.stock_qty, p.low_stock_threshold
+      );
+      await db.run(
+        `INSERT INTO stock_movements (
+          product_id, movement_type, qty_change, qty_after, unit_cost,
+          reference_type, supplier_or_note, created_by
+        ) VALUES (?, 'IN', ?, ?, ?, 'OPENING_STOCK', 'Initial shop inventory', ?)`,
+        res.lastInsertRowid,
+        p.stock_qty,
+        p.stock_qty,
+        p.cost_price,
+        adminId
+      );
+    }
+  }
+}
+
+async function initDatabase(dbPathOverride) {
+  const databaseUrl = String(process.env.DATABASE_URL || '').trim();
+  if (!dbPathOverride && databaseUrl && !databaseUrl.includes('[YOUR-PASSWORD]')) {
+    console.log('Connecting SMBS to Supabase PostgreSQL...');
+    return createPostgresDatabase(databaseUrl);
+  }
+  return createSqliteAdapter(dbPathOverride);
+}
+
+function createDatabase(dbPathOverride) {
+  return createSqliteAdapter(dbPathOverride);
 }
 
 module.exports = {
   createDatabase,
+  createPostgresDatabase,
+  initDatabase,
   hashPassword,
   verifyPassword,
-  runInTransaction,
 };

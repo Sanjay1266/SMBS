@@ -46,7 +46,7 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     if (server) {
       await new Promise((resolve) => server.close(resolve));
     }
-    if (db) db.close();
+    if (db) await db.close();
   });
 
   it('blocks unauthenticated access, completes first-time admin setup, and logs in admin', async () => {
@@ -194,5 +194,24 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     assert.equal(dash.data.overview.total_outstanding_balance, 0);
     assert.equal(dash.data.today.gpay_collected, 200);
     assert.equal(dash.data.today.cash_settled, 1260);
+
+    // 9. Verify product image_url update and DB-backed search suggestions
+    const imgUpdate = await api(`/api/products/${product.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ image_url: 'https://example.com/neem.png' }),
+    });
+    assert.equal(imgUpdate.status, 200);
+    assert.equal(imgUpdate.data.product.image_url, 'https://example.com/neem.png');
+
+    const prodSuggest = await api('/api/products/suggest?q=Neem');
+    assert.equal(prodSuggest.status, 200);
+    assert.equal(prodSuggest.data.suggestions.length, 1);
+    assert.equal(prodSuggest.data.suggestions[0].name, 'Neem Guard 1L');
+    assert.equal(prodSuggest.data.suggestions[0].image_url, 'https://example.com/neem.png');
+
+    const custSuggest = await api('/api/customers/suggest?q=9988');
+    assert.equal(custSuggest.status, 200);
+    assert.equal(custSuggest.data.suggestions.length, 1);
+    assert.equal(custSuggest.data.suggestions[0].name, 'Mahesh Yadav');
   });
 });

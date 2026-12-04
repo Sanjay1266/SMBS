@@ -1,14 +1,90 @@
 const express = require('express');
-const { runInTransaction } = require('../db');
 
 function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
 
+function normalizeCustomer(c) {
+  if (!c) return c;
+  return {
+    ...c,
+    id: Number(c.id),
+    balance_due: Number(c.balance_due),
+    total_purchased: Number(c.total_purchased),
+    total_paid: Number(c.total_paid),
+    last_sale_id: c.last_sale_id !== null && c.last_sale_id !== undefined ? Number(c.last_sale_id) : null,
+    last_sale_total:
+      c.last_sale_total !== null && c.last_sale_total !== undefined ? Number(c.last_sale_total) : null,
+  };
+}
+
+function normalizeSale(s) {
+  if (!s) return s;
+  return {
+    ...s,
+    id: Number(s.id),
+    customer_id: s.customer_id !== null && s.customer_id !== undefined ? Number(s.customer_id) : null,
+    subtotal: Number(s.subtotal),
+    discount_amount: Number(s.discount_amount),
+    total_amount: Number(s.total_amount),
+    cash_paid: Number(s.cash_paid),
+    gpay_paid: Number(s.gpay_paid),
+    paid_amount: Number(s.paid_amount),
+    credit_amount: Number(s.credit_amount),
+  };
+}
+
 function createCustomerRouter(db) {
   const router = express.Router();
+  const isPg = db.dialect === 'postgres';
+  const likeOp = isPg ? 'ILIKE' : 'LIKE';
+  const orderName = isPg ? 'LOWER(name) ASC' : 'name COLLATE NOCASE ASC';
+  const orderCName = isPg ? 'LOWER(c.name) ASC' : 'c.name COLLATE NOCASE ASC';
+  const aggExpr = isPg
+    ? "STRING_AGG(si.product_name || ' (' || si.qty || ' ' || si.unit || ')', ', ')"
+    : "GROUP_CONCAT(si.product_name || ' (' || si.qty || ' ' || si.unit || ')', ', ')";
 
-  router.get('/customers', (req, res) => {
+  router.get('/customers/suggest', async (req, res) => {
+    const q = String(req.query.q || '').trim();
+    const limit = Math.min(20, Math.max(1, Number(req.query.limit || 8)));
+
+    const clauses = [];
+    const params = [];
+
+    if (q) {
+      clauses.push(`(name ${likeOp} ? OR phone ${likeOp} ? OR address ${likeOp} ?)`);
+      const like = `%${q}%`;
+      params.push(like, like, like);
+    }
+
+    const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const prefix = `${q}%`;
+    const orderSql = q
+      ? `ORDER BY CASE WHEN name ${likeOp} ? THEN 0 WHEN phone ${likeOp} ? THEN 1 ELSE 2 END, balance_due DESC, ${orderName}`
+      : `ORDER BY balance_due DESC, ${orderName}`;
+    const orderParams = q ? [prefix, prefix] : [];
+
+    const rows = await db.all(
+      `SELECT id, name, phone, address, balance_due
+       FROM customers
+       ${whereSql}
+       ${orderSql}
+       LIMIT ?`,
+      ...params,
+      ...orderParams,
+      limit
+    );
+
+    return res.json({
+      suggestions: rows.map((r) => ({
+        ...r,
+        id: Number(r.id),
+        balance_due: Number(r.balance_due),
+      })),
+    });
+  });
+
+  router.get('/customers', async (req, res) => {
     const search = String(req.query.search || '').trim();
     const onlyWithBalance = req.query.onlyWithBalance === '1' || req.query.onlyWithBalance === 'true';
 
@@ -16,7 +92,7 @@ function createCustomerRouter(db) {
     const params = [];
 
     if (search) {
-      clauses.push('(c.name LIKE ? OR c.phone LIKE ? OR c.address LIKE ?)');
+      clauses.push(`(c.name ${likeOp} ? OR c.phone ${likeOp} ? OR c.address ${likeOp} ?)`);
       const like = `%${search}%`;
       params.push(like, like, like);
     }
@@ -25,48 +101,47 @@ function createCustomerRouter(db) {
     }
 
     const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const customers = db
-      .prepare(`
-        SELECT
-          c.*,
-          (
-            SELECT s.id FROM sales s
-            WHERE s.customer_id = c.id
-            ORDER BY s.created_at DESC, s.id DESC
-            LIMIT 1
-          ) AS last_sale_id,
-          (
-            SELECT s.invoice_no FROM sales s
-            WHERE s.customer_id = c.id
-            ORDER BY s.created_at DESC, s.id DESC
-            LIMIT 1
-          ) AS last_invoice_no,
-          (
-            SELECT s.total_amount FROM sales s
-            WHERE s.customer_id = c.id
-            ORDER BY s.created_at DESC, s.id DESC
-            LIMIT 1
-          ) AS last_sale_total,
-          (
-            SELECT GROUP_CONCAT(si.product_name || ' (' || si.qty || ' ' || si.unit || ')', ', ')
-            FROM sale_items si
-            WHERE si.sale_id = (
-              SELECT s2.id FROM sales s2
-              WHERE s2.customer_id = c.id
-              ORDER BY s2.created_at DESC, s2.id DESC
-              LIMIT 1
-            )
-          ) AS last_items_summary
-        FROM customers c
-        ${whereSql}
-        ORDER BY c.balance_due DESC, c.name COLLATE NOCASE ASC
-      `)
-      .all(...params);
+    const customers = await db.all(
+      `SELECT
+         c.*,
+         (
+           SELECT s.id FROM sales s
+           WHERE s.customer_id = c.id
+           ORDER BY s.created_at DESC, s.id DESC
+           LIMIT 1
+         ) AS last_sale_id,
+         (
+           SELECT s.invoice_no FROM sales s
+           WHERE s.customer_id = c.id
+           ORDER BY s.created_at DESC, s.id DESC
+           LIMIT 1
+         ) AS last_invoice_no,
+         (
+           SELECT s.total_amount FROM sales s
+           WHERE s.customer_id = c.id
+           ORDER BY s.created_at DESC, s.id DESC
+           LIMIT 1
+         ) AS last_sale_total,
+         (
+           SELECT ${aggExpr}
+           FROM sale_items si
+           WHERE si.sale_id = (
+             SELECT s2.id FROM sales s2
+             WHERE s2.customer_id = c.id
+             ORDER BY s2.created_at DESC, s2.id DESC
+             LIMIT 1
+           )
+         ) AS last_items_summary
+       FROM customers c
+       ${whereSql}
+       ORDER BY c.balance_due DESC, ${orderCName}`,
+      ...params
+    );
 
-    return res.json({ customers });
+    return res.json({ customers: customers.map(normalizeCustomer) });
   });
 
-  router.post('/customers', (req, res) => {
+  router.post('/customers', async (req, res) => {
     const name = String(req.body?.name || '').trim();
     const phone = String(req.body?.phone || '').trim();
     const address = String(req.body?.address || '').trim();
@@ -75,53 +150,77 @@ function createCustomerRouter(db) {
     if (!name) return res.status(400).json({ error: 'Customer name is required.' });
     if (!phone) return res.status(400).json({ error: 'Customer phone number is required.' });
 
-    const duplicate = db.prepare('SELECT id, name FROM customers WHERE phone = ?').get(phone);
+    const duplicate = await db.get('SELECT id, name FROM customers WHERE phone = ?', phone);
     if (duplicate) {
       return res.status(409).json({
         error: `Phone number ${phone} is already registered to ${duplicate.name}.`,
       });
     }
 
-    const info = db
-      .prepare('INSERT INTO customers (name, phone, address, notes) VALUES (?, ?, ?, ?)')
-      .run(name, phone, address, notes);
+    const info = await db.run(
+      'INSERT INTO customers (name, phone, address, notes) VALUES (?, ?, ?, ?)',
+      name,
+      phone,
+      address,
+      notes
+    );
 
-    const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(Number(info.lastInsertRowid));
-    return res.status(201).json({ customer });
+    const customer = await db.get('SELECT * FROM customers WHERE id = ?', info.lastInsertRowid);
+    return res.status(201).json({ customer: normalizeCustomer(customer) });
   });
 
-  router.get('/customers/:id', (req, res) => {
+  router.get('/customers/:id', async (req, res) => {
     const id = Number(req.params.id);
-    const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+    const customer = await db.get('SELECT * FROM customers WHERE id = ?', id);
     if (!customer) return res.status(404).json({ error: 'Customer not found.' });
 
-    const sales = db
-      .prepare('SELECT * FROM sales WHERE customer_id = ? ORDER BY created_at DESC, id DESC LIMIT 100')
-      .all(id);
+    const sales = await db.all(
+      'SELECT * FROM sales WHERE customer_id = ? ORDER BY created_at DESC, id DESC LIMIT 100',
+      id
+    );
 
-    const itemStmt = db.prepare('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id ASC');
-    const enrichedSales = sales.map((sale) => ({
-      ...sale,
-      items: itemStmt.all(sale.id),
-    }));
+    const enrichedSales = [];
+    for (const sale of sales) {
+      const items = await db.all('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id ASC', sale.id);
+      enrichedSales.push({
+        ...normalizeSale(sale),
+        items: items.map((i) => ({
+          ...i,
+          id: Number(i.id),
+          sale_id: Number(i.sale_id),
+          product_id: Number(i.product_id),
+          qty: Number(i.qty),
+          fixed_price: Number(i.fixed_price),
+          sold_price: Number(i.sold_price),
+          line_total: Number(i.line_total),
+        })),
+      });
+    }
 
     const lastPurchase = enrichedSales.length > 0 ? enrichedSales[0] : null;
 
-    const payments = db
-      .prepare('SELECT * FROM customer_payments WHERE customer_id = ? ORDER BY created_at DESC, id DESC LIMIT 100')
-      .all(id);
+    const payments = await db.all(
+      'SELECT * FROM customer_payments WHERE customer_id = ? ORDER BY created_at DESC, id DESC LIMIT 100',
+      id
+    );
 
     return res.json({
-      customer,
+      customer: normalizeCustomer(customer),
       lastPurchase,
       sales: enrichedSales,
-      payments,
+      payments: payments.map((p) => ({
+        ...p,
+        id: Number(p.id),
+        customer_id: Number(p.customer_id),
+        amount: Number(p.amount),
+        is_full_settlement: p.is_full_settlement ? 1 : 0,
+      })),
     });
   });
 
-  router.put('/customers/:id', (req, res) => {
+  router.put('/customers/:id', async (req, res) => {
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+    const existing = await db.get('SELECT * FROM customers WHERE id = ?', id);
     if (!existing) return res.status(404).json({ error: 'Customer not found.' });
 
     const name = req.body?.name !== undefined ? String(req.body.name).trim() : existing.name;
@@ -132,24 +231,33 @@ function createCustomerRouter(db) {
     if (!name) return res.status(400).json({ error: 'Customer name is required.' });
     if (!phone) return res.status(400).json({ error: 'Customer phone number is required.' });
 
-    const duplicate = db.prepare('SELECT id, name FROM customers WHERE phone = ? AND id != ?').get(phone, id);
+    const duplicate = await db.get(
+      'SELECT id, name FROM customers WHERE phone = ? AND id != ?',
+      phone,
+      id
+    );
     if (duplicate) {
       return res.status(409).json({
         error: `Phone number ${phone} is already registered to ${duplicate.name}.`,
       });
     }
 
-    db.prepare(`
-      UPDATE customers
-      SET name = ?, phone = ?, address = ?, notes = ?, updated_at = datetime('now')
-      WHERE id = ?
-    `).run(name, phone, address, notes, id);
+    await db.run(
+      `UPDATE customers
+       SET name = ?, phone = ?, address = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      name,
+      phone,
+      address,
+      notes,
+      id
+    );
 
-    const updated = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
-    return res.json({ customer: updated });
+    const updated = await db.get('SELECT * FROM customers WHERE id = ?', id);
+    return res.json({ customer: normalizeCustomer(updated) });
   });
 
-  router.post('/customers/:id/pay', (req, res) => {
+  router.post('/customers/:id/pay', async (req, res) => {
     const id = Number(req.params.id);
     const paymentMethod = String(req.body?.payment_method || 'CASH').toUpperCase();
     const settleFull = req.body?.settle_full !== false;
@@ -161,61 +269,75 @@ function createCustomerRouter(db) {
     }
 
     try {
-      const result = runInTransaction(db, () => {
-        const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+      const result = await db.transaction(async (tx) => {
+        const customer = await tx.get('SELECT * FROM customers WHERE id = ?', id);
         if (!customer) {
           const err = new Error('Customer not found.');
           err.status = 404;
           throw err;
         }
-        if (customer.balance_due <= 0) {
+
+        const currentBalance = round2(customer.balance_due);
+        if (currentBalance <= 0) {
           const err = new Error('Customer has no remaining balance to pay.');
           err.status = 400;
           throw err;
         }
 
-        const payAmount = settleFull || requestedAmount === null ? round2(customer.balance_due) : requestedAmount;
+        const payAmount = settleFull || requestedAmount === null ? currentBalance : requestedAmount;
         if (!Number.isFinite(payAmount) || payAmount <= 0) {
           const err = new Error('Payment amount must be greater than zero.');
           err.status = 400;
           throw err;
         }
-        if (payAmount > round2(customer.balance_due + 0.01)) {
-          const err = new Error(`Payment amount cannot exceed remaining balance (${customer.balance_due}).`);
+        if (payAmount > round2(currentBalance + 0.01)) {
+          const err = new Error(`Payment amount cannot exceed remaining balance (${currentBalance}).`);
           err.status = 400;
           throw err;
         }
 
-        const effectivePay = Math.min(payAmount, round2(customer.balance_due));
-        const nextBalance = Math.max(0, round2(customer.balance_due - effectivePay));
-        const isFullSettlement = nextBalance === 0 ? 1 : 0;
+        const effectivePay = Math.min(payAmount, currentBalance);
+        const nextBalance = Math.max(0, round2(currentBalance - effectivePay));
+        const nextTotalPaid = round2(Number(customer.total_paid) + effectivePay);
+        const isFullBool = nextBalance === 0;
+        const isFullDbVal = isPg ? isFullBool : isFullBool ? 1 : 0;
 
-        db.prepare(`
-          UPDATE customers
-          SET balance_due = ?,
-              total_paid = ROUND(total_paid + ?, 2),
-              updated_at = datetime('now')
-          WHERE id = ?
-        `).run(nextBalance, effectivePay, id);
+        await tx.run(
+          `UPDATE customers
+           SET balance_due = ?, total_paid = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?`,
+          nextBalance,
+          nextTotalPaid,
+          id
+        );
 
-        const payInfo = db
-          .prepare(`
-            INSERT INTO customer_payments (
-              customer_id, amount, payment_method, is_full_settlement, note, created_by
-            ) VALUES (?, ?, ?, ?, ?, ?)
-          `)
-          .run(
-            id,
-            effectivePay,
-            paymentMethod,
-            isFullSettlement,
-            note || (isFullSettlement ? `Full balance cleared in single attempt via ${paymentMethod}` : `Partial payment via ${paymentMethod}`),
-            req.admin.id
-          );
+        const payInfo = await tx.run(
+          `INSERT INTO customer_payments (
+            customer_id, amount, payment_method, is_full_settlement, note, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?)`,
+          id,
+          effectivePay,
+          paymentMethod,
+          isFullDbVal,
+          note ||
+            (isFullBool
+              ? `Full balance cleared in single attempt via ${paymentMethod}`
+              : `Partial payment via ${paymentMethod}`),
+          req.admin.id
+        );
+
+        const updatedCustomer = await tx.get('SELECT * FROM customers WHERE id = ?', id);
+        const payment = await tx.get('SELECT * FROM customer_payments WHERE id = ?', payInfo.lastInsertRowid);
 
         return {
-          customer: db.prepare('SELECT * FROM customers WHERE id = ?').get(id),
-          payment: db.prepare('SELECT * FROM customer_payments WHERE id = ?').get(Number(payInfo.lastInsertRowid)),
+          customer: normalizeCustomer(updatedCustomer),
+          payment: {
+            ...payment,
+            id: Number(payment.id),
+            customer_id: Number(payment.customer_id),
+            amount: Number(payment.amount),
+            is_full_settlement: payment.is_full_settlement ? 1 : 0,
+          },
         };
       });
 

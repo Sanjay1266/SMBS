@@ -39,9 +39,32 @@ export interface Product {
   selling_price: number;
   stock_qty: number;
   low_stock_threshold: number;
+  image_url: string;
   is_active: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface ProductSuggestion {
+  id: number;
+  name: string;
+  category: ProductCategory;
+  brand: string;
+  sku: string;
+  unit: string;
+  pack_size: string;
+  selling_price: number;
+  stock_qty: number;
+  low_stock_threshold: number;
+  image_url: string;
+}
+
+export interface CustomerSuggestion {
+  id: number;
+  name: string;
+  phone: string;
+  address: string;
+  balance_due: number;
 }
 
 export interface StockMovement {

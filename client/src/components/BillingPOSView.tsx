@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Banknote,
   CheckCircle2,
   CreditCard,
   Minus,
   Plus,
-  Search,
   ShoppingCart,
   Smartphone,
   Trash2,
@@ -13,8 +12,18 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { apiFetch, formatCurrency } from '../api';
-import type { Customer, PaymentMethod, Product, Sale, ShopSettings } from '../types';
+import type {
+  Customer,
+  CustomerSuggestion,
+  PaymentMethod,
+  Product,
+  ProductSuggestion,
+  Sale,
+  ShopSettings,
+} from '../types';
 import { InvoiceModal } from './InvoiceModal';
+import { ProductThumbnail } from './ProductThumbnail';
+import { SearchSuggestInput } from './SearchSuggestInput';
 
 interface CartLine {
   product: Product;
@@ -66,6 +75,26 @@ export function BillingPOSView({ settings }: BillingPOSViewProps) {
 
   useEffect(() => {
     loadData().catch((err) => setError(err instanceof Error ? err.message : 'Failed to load data'));
+  }, []);
+
+  const fetchProductSuggestions = useCallback(
+    async (query: string) => {
+      const params = new URLSearchParams({ q: query.trim(), limit: '8' });
+      if (category !== 'ALL') params.set('category', category);
+      const res = await apiFetch<{ suggestions: ProductSuggestion[] }>(
+        `/api/products/suggest?${params.toString()}`
+      );
+      return res.suggestions;
+    },
+    [category]
+  );
+
+  const fetchCustomerSuggestions = useCallback(async (query: string) => {
+    const params = new URLSearchParams({ q: query.trim(), limit: '8' });
+    const res = await apiFetch<{ suggestions: CustomerSuggestion[] }>(
+      `/api/customers/suggest?${params.toString()}`
+    );
+    return res.suggestions;
   }, []);
 
   const filteredProducts = useMemo(() => {
@@ -273,16 +302,54 @@ export function BillingPOSView({ settings }: BillingPOSViewProps) {
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: Product Picker */}
         <div className="xl:col-span-7 bg-white rounded-2xl border border-stone-200 p-4 shadow-xs space-y-4">
-          <div className="relative">
-            <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search pesticide, insecticide, fertilizer, brand, or SKU..."
-              className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
-            />
-          </div>
+          <SearchSuggestInput<ProductSuggestion>
+            value={search}
+            onChange={setSearch}
+            fetchSuggestions={fetchProductSuggestions}
+            onSelect={(item) => {
+              const full = products.find((p) => p.id === item.id);
+              if (full) {
+                addToCart(full);
+              } else {
+                setSearch(item.name);
+              }
+            }}
+            getKey={(item) => item.id}
+            placeholder="Search pesticide, insecticide, fertilizer, brand, or SKU..."
+            emptyText="No matching products found in database."
+            renderItem={(item) => (
+              <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <ProductThumbnail
+                    name={item.name}
+                    category={item.category}
+                    imageUrl={item.image_url}
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm text-stone-900 truncate">{item.name}</div>
+                    <div className="text-xs text-stone-500 truncate">
+                      {item.category}
+                      {item.brand ? ` • ${item.brand}` : ''}
+                      {item.pack_size ? ` • ${item.pack_size}` : ''}
+                    </div>
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="font-bold text-sm text-emerald-800">
+                    {formatCurrency(item.selling_price)}
+                  </div>
+                  <div
+                    className={`text-[11px] font-medium ${
+                      item.stock_qty <= 0 ? 'text-red-600' : 'text-stone-500'
+                    }`}
+                  >
+                    {item.stock_qty} {item.unit}
+                  </div>
+                </div>
+              </div>
+            )}
+          />
 
           <div className="flex flex-wrap gap-1.5">
             {CATEGORIES.map((cat) => (
@@ -332,11 +399,21 @@ export function BillingPOSView({ settings }: BillingPOSViewProps) {
                         Stock: {product.stock_qty} {product.unit}
                       </span>
                     </div>
-                    <div className="font-semibold text-stone-900 text-sm mt-2 line-clamp-2">
-                      {product.name}
-                    </div>
-                    <div className="text-xs text-stone-500 mt-0.5">
-                      {[product.brand, product.pack_size].filter(Boolean).join(' • ') || product.unit}
+                    <div className="flex items-start gap-3 mt-2.5">
+                      <ProductThumbnail
+                        name={product.name}
+                        category={product.category}
+                        imageUrl={product.image_url}
+                        size="md"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-stone-900 text-sm line-clamp-2">
+                          {product.name}
+                        </div>
+                        <div className="text-xs text-stone-500 mt-0.5 truncate">
+                          {[product.brand, product.pack_size].filter(Boolean).join(' • ') || product.unit}
+                        </div>
+                      </div>
                     </div>
                   </div>
                   <div className="flex items-center justify-between pt-2 border-t border-stone-100">
@@ -390,12 +467,33 @@ export function BillingPOSView({ settings }: BillingPOSViewProps) {
                 Quick New Customer
               </button>
             </div>
-            <input
-              type="text"
+            <SearchSuggestInput<CustomerSuggestion>
               value={customerSearch}
-              onChange={(e) => setCustomerSearch(e.target.value)}
-              placeholder="Filter customer by name or phone..."
-              className="w-full px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              onChange={setCustomerSearch}
+              fetchSuggestions={fetchCustomerSuggestions}
+              onSelect={(item) => {
+                setSelectedCustomerId(item.id);
+                setCustomerSearch(item.name);
+              }}
+              getKey={(item) => item.id}
+              placeholder="Search customer by name or phone..."
+              emptyText="No matching customers found."
+              inputClassName="!py-1.5 !text-xs bg-white"
+              renderItem={(item) => (
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-stone-900 truncate">{item.name}</div>
+                    <div className="text-[11px] text-stone-500 truncate">{item.phone}</div>
+                  </div>
+                  <span
+                    className={`text-[11px] font-semibold shrink-0 ${
+                      item.balance_due > 0 ? 'text-amber-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {item.balance_due > 0 ? `Due: ${formatCurrency(item.balance_due)}` : 'Cleared'}
+                  </span>
+                </div>
+              )}
             />
             <select
               value={selectedCustomerId}

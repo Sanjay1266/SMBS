@@ -1,27 +1,61 @@
 const express = require('express');
-const { runInTransaction } = require('../db');
 
 function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
 
-function generateInvoiceNo(db) {
+function normalizeSaleRow(s) {
+  if (!s) return s;
+  return {
+    ...s,
+    id: Number(s.id),
+    customer_id: s.customer_id !== null && s.customer_id !== undefined ? Number(s.customer_id) : null,
+    subtotal: Number(s.subtotal),
+    discount_amount: Number(s.discount_amount),
+    total_amount: Number(s.total_amount),
+    cash_paid: Number(s.cash_paid),
+    gpay_paid: Number(s.gpay_paid),
+    paid_amount: Number(s.paid_amount),
+    credit_amount: Number(s.credit_amount),
+    customer_balance_due:
+      s.customer_balance_due !== null && s.customer_balance_due !== undefined
+        ? Number(s.customer_balance_due)
+        : s.customer_balance_due,
+  };
+}
+
+function normalizeSaleItem(i) {
+  return {
+    ...i,
+    id: Number(i.id),
+    sale_id: Number(i.sale_id),
+    product_id: Number(i.product_id),
+    qty: Number(i.qty),
+    fixed_price: Number(i.fixed_price),
+    sold_price: Number(i.sold_price),
+    line_total: Number(i.line_total),
+  };
+}
+
+async function generateInvoiceNo(db) {
   const now = new Date();
   const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
     now.getDate()
   ).padStart(2, '0')}`;
-  const countToday = db
-    .prepare("SELECT COUNT(*) AS count FROM sales WHERE invoice_no LIKE ?")
-    .get(`INV-${datePart}-%`).count;
-  const seq = String(countToday + 1).padStart(3, '0');
+  const row = await db.get(
+    'SELECT COUNT(*) AS count FROM sales WHERE invoice_no LIKE ?',
+    `INV-${datePart}-%`
+  );
+  const seq = String(Number(row.count) + 1).padStart(3, '0');
   const randomSuffix = Math.floor(10 + Math.random() * 90);
   return `INV-${datePart}-${seq}-${randomSuffix}`;
 }
 
 function createSalesRouter(db) {
   const router = express.Router();
+  const activeLiteral = db.dialect === 'postgres' ? 'TRUE' : '1';
 
-  router.get('/sales', (req, res) => {
+  router.get('/sales', async (req, res) => {
     const method = String(req.query.payment_method || '').trim().toUpperCase();
     const customerId = req.query.customer_id ? Number(req.query.customer_id) : null;
     const limit = Math.min(200, Math.max(10, Number(req.query.limit || 60)));
@@ -39,46 +73,51 @@ function createSalesRouter(db) {
     }
 
     const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const sales = db
-      .prepare(`
-        SELECT s.*, c.name AS customer_name, c.phone AS customer_phone
-        FROM sales s
-        LEFT JOIN customers c ON c.id = s.customer_id
-        ${whereSql}
-        ORDER BY s.created_at DESC, s.id DESC
-        LIMIT ?
-      `)
-      .all(...params, limit);
+    const sales = await db.all(
+      `SELECT s.*, c.name AS customer_name, c.phone AS customer_phone
+       FROM sales s
+       LEFT JOIN customers c ON c.id = s.customer_id
+       ${whereSql}
+       ORDER BY s.created_at DESC, s.id DESC
+       LIMIT ?`,
+      ...params,
+      limit
+    );
 
-    const itemStmt = db.prepare('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id ASC');
-    const enriched = sales.map((s) => ({
-      ...s,
-      items: itemStmt.all(s.id),
-    }));
+    const enriched = [];
+    for (const s of sales) {
+      const items = await db.all('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id ASC', s.id);
+      enriched.push({
+        ...normalizeSaleRow(s),
+        items: items.map(normalizeSaleItem),
+      });
+    }
 
     return res.json({ sales: enriched });
   });
 
-  router.get('/sales/:id', (req, res) => {
+  router.get('/sales/:id', async (req, res) => {
     const id = Number(req.params.id);
-    const sale = db
-      .prepare(`
-        SELECT s.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address, c.balance_due AS customer_balance_due
-        FROM sales s
-        LEFT JOIN customers c ON c.id = s.customer_id
-        WHERE s.id = ?
-      `)
-      .get(id);
+    const sale = await db.get(
+      `SELECT s.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address, c.balance_due AS customer_balance_due
+       FROM sales s
+       LEFT JOIN customers c ON c.id = s.customer_id
+       WHERE s.id = ?`,
+      id
+    );
 
     if (!sale) return res.status(404).json({ error: 'Sale invoice not found.' });
 
-    const items = db.prepare('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id ASC').all(id);
-    const settings = db.prepare('SELECT * FROM shop_settings WHERE id = 1').get();
+    const items = await db.all('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id ASC', id);
+    const settings = await db.get('SELECT * FROM shop_settings WHERE id = 1');
 
-    return res.json({ sale: { ...sale, items }, settings });
+    return res.json({
+      sale: { ...normalizeSaleRow(sale), items: items.map(normalizeSaleItem) },
+      settings,
+    });
   });
 
-  router.post('/sales', (req, res) => {
+  router.post('/sales', async (req, res) => {
     const body = req.body || {};
     const itemsInput = Array.isArray(body.items) ? body.items : [];
     const customerId = body.customer_id ? Number(body.customer_id) : null;
@@ -95,10 +134,10 @@ function createSalesRouter(db) {
     }
 
     try {
-      const created = runInTransaction(db, () => {
+      const created = await db.transaction(async (tx) => {
         let customer = null;
         if (customerId !== null) {
-          customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+          customer = await tx.get('SELECT * FROM customers WHERE id = ?', customerId);
           if (!customer) {
             const err = new Error('Selected customer not found.');
             err.status = 404;
@@ -106,7 +145,6 @@ function createSalesRouter(db) {
           }
         }
 
-        // Aggregate requested quantities per product so stock validation handles duplicate lines safely.
         const requestedQtyByProduct = new Map();
         const preparedItems = [];
         let subtotal = 0;
@@ -120,24 +158,27 @@ function createSalesRouter(db) {
             throw err;
           }
 
-          const product = db.prepare('SELECT * FROM products WHERE id = ? AND is_active = 1').get(productId);
+          const product = await tx.get(
+            `SELECT * FROM products WHERE id = ? AND is_active = ${activeLiteral}`,
+            productId
+          );
           if (!product) {
             const err = new Error(`Product #${productId} not found or inactive.`);
             err.status = 404;
             throw err;
           }
 
+          const availableStock = round2(product.stock_qty);
           const nextTotalRequested = round2((requestedQtyByProduct.get(productId) || 0) + qty);
-          if (nextTotalRequested > round2(product.stock_qty)) {
+          if (nextTotalRequested > availableStock) {
             const err = new Error(
-              `Insufficient stock for ${product.name}. Available: ${product.stock_qty} ${product.unit}, requested: ${nextTotalRequested}.`
+              `Insufficient stock for ${product.name}. Available: ${availableStock} ${product.unit}, requested: ${nextTotalRequested}.`
             );
             err.status = 400;
             throw err;
           }
           requestedQtyByProduct.set(productId, nextTotalRequested);
 
-          // Allow admin to edit the unit price during billing while preserving the fixed selling_price for audit.
           const soldPrice =
             rawItem.sold_price !== undefined && rawItem.sold_price !== null && rawItem.sold_price !== ''
               ? round2(rawItem.sold_price)
@@ -199,52 +240,44 @@ function createSalesRouter(db) {
           throw err;
         }
 
-        const invoiceNo = generateInvoiceNo(db);
-        const saleInfo = db
-          .prepare(`
-            INSERT INTO sales (
-              invoice_no, customer_id, subtotal, discount_amount, total_amount,
-              payment_method, cash_paid, gpay_paid, paid_amount, credit_amount, notes, created_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `)
-          .run(
-            invoiceNo,
-            customer ? customer.id : null,
-            subtotal,
-            effectiveDiscount,
-            totalAmount,
-            paymentMethod,
-            cashPaid,
-            gpayPaid,
-            paidAmount,
-            creditAmount,
-            notes,
-            req.admin.id
-          );
+        const invoiceNo = await generateInvoiceNo(tx);
+        const saleInfo = await tx.run(
+          `INSERT INTO sales (
+            invoice_no, customer_id, subtotal, discount_amount, total_amount,
+            payment_method, cash_paid, gpay_paid, paid_amount, credit_amount, notes, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          invoiceNo,
+          customer ? Number(customer.id) : null,
+          subtotal,
+          effectiveDiscount,
+          totalAmount,
+          paymentMethod,
+          cashPaid,
+          gpayPaid,
+          paidAmount,
+          creditAmount,
+          notes,
+          req.admin.id
+        );
 
-        const saleId = Number(saleInfo.lastInsertRowid);
+        const saleId = saleInfo.lastInsertRowid;
 
-        const insertItem = db.prepare(`
-          INSERT INTO sale_items (
-            sale_id, product_id, product_name, unit, qty, fixed_price, sold_price, line_total
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `);
-        const updateStock = db.prepare(`
-          UPDATE products
-          SET stock_qty = ROUND(stock_qty - ?, 2), updated_at = datetime('now')
-          WHERE id = ?
-        `);
-        const insertMovement = db.prepare(`
-          INSERT INTO stock_movements (
-            product_id, movement_type, qty_change, qty_after, unit_cost,
-            reference_type, reference_id, supplier_or_note, created_by
-          ) VALUES (?, 'OUT', ?, ?, ?, 'SALE', ?, ?, ?)
-        `);
-
+        // Track remaining stock locally in case the same product appears in multiple lines
+        const runningStock = new Map();
         for (const item of preparedItems) {
-          insertItem.run(
+          const prodId = Number(item.product.id);
+          const prevStock = runningStock.has(prodId)
+            ? runningStock.get(prodId)
+            : Number(item.product.stock_qty);
+          const nextStock = Math.max(0, round2(prevStock - item.qty));
+          runningStock.set(prodId, nextStock);
+
+          await tx.run(
+            `INSERT INTO sale_items (
+              sale_id, product_id, product_name, unit, qty, fixed_price, sold_price, line_total
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
             saleId,
-            item.product.id,
+            prodId,
             item.product.name,
             item.product.unit,
             item.qty,
@@ -253,14 +286,21 @@ function createSalesRouter(db) {
             item.lineTotal
           );
 
-          updateStock.run(item.qty, item.product.id);
-          const refreshed = db.prepare('SELECT stock_qty FROM products WHERE id = ?').get(item.product.id);
+          await tx.run(
+            'UPDATE products SET stock_qty = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            nextStock,
+            prodId
+          );
 
-          insertMovement.run(
-            item.product.id,
+          await tx.run(
+            `INSERT INTO stock_movements (
+              product_id, movement_type, qty_change, qty_after, unit_cost,
+              reference_type, reference_id, supplier_or_note, created_by
+            ) VALUES (?, 'OUT', ?, ?, ?, 'SALE', ?, ?, ?)`,
+            prodId,
             -item.qty,
-            refreshed.stock_qty,
-            item.product.cost_price,
+            nextStock,
+            Number(item.product.cost_price),
             saleId,
             `Sold via ${invoiceNo}${customer ? ` to ${customer.name}` : ' (Walk-in)'}`,
             req.admin.id
@@ -268,28 +308,32 @@ function createSalesRouter(db) {
         }
 
         if (customer) {
-          db.prepare(`
-            UPDATE customers
-            SET balance_due = ROUND(balance_due + ?, 2),
-                total_purchased = ROUND(total_purchased + ?, 2),
-                total_paid = ROUND(total_paid + ?, 2),
-                last_purchase_at = datetime('now'),
-                updated_at = datetime('now')
-            WHERE id = ?
-          `).run(creditAmount, totalAmount, paidAmount, customer.id);
+          const nextBalance = round2(Number(customer.balance_due) + creditAmount);
+          const nextPurchased = round2(Number(customer.total_purchased) + totalAmount);
+          const nextPaid = round2(Number(customer.total_paid) + paidAmount);
+
+          await tx.run(
+            `UPDATE customers
+             SET balance_due = ?, total_purchased = ?, total_paid = ?,
+                 last_purchase_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?`,
+            nextBalance,
+            nextPurchased,
+            nextPaid,
+            Number(customer.id)
+          );
         }
 
-        const sale = db
-          .prepare(`
-            SELECT s.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address, c.balance_due AS customer_balance_due
-            FROM sales s
-            LEFT JOIN customers c ON c.id = s.customer_id
-            WHERE s.id = ?
-          `)
-          .get(saleId);
-        const saleItems = db.prepare('SELECT * FROM sale_items WHERE sale_id = ?').all(saleId);
+        const sale = await tx.get(
+          `SELECT s.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address, c.balance_due AS customer_balance_due
+           FROM sales s
+           LEFT JOIN customers c ON c.id = s.customer_id
+           WHERE s.id = ?`,
+          saleId
+        );
+        const saleItems = await tx.all('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id ASC', saleId);
 
-        return { ...sale, items: saleItems };
+        return { ...normalizeSaleRow(sale), items: saleItems.map(normalizeSaleItem) };
       });
 
       return res.status(201).json({ sale: created });

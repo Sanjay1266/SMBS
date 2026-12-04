@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   Banknote,
   CheckCircle2,
@@ -6,15 +6,21 @@ import {
   MapPin,
   Phone,
   Receipt,
-  Search,
   ShoppingBag,
   Smartphone,
   UserPlus,
   Wallet,
 } from 'lucide-react';
 import { apiFetch, formatCurrency, formatDateTime, paymentMethodLabel } from '../api';
-import type { Customer, CustomerPayment, Sale, ShopSettings } from '../types';
+import type {
+  Customer,
+  CustomerPayment,
+  CustomerSuggestion,
+  Sale,
+  ShopSettings,
+} from '../types';
 import { InvoiceModal } from './InvoiceModal';
+import { SearchSuggestInput } from './SearchSuggestInput';
 
 interface CustomerDetailResponse {
   customer: Customer;
@@ -52,11 +58,20 @@ export function CustomersView({ initialCustomerId, settings }: CustomersViewProp
 
   const [invoiceSale, setInvoiceSale] = useState<Sale | null>(null);
 
-  async function loadCustomers() {
+  const fetchCustomerSuggestions = useCallback(async (query: string) => {
+    const params = new URLSearchParams({ q: query.trim(), limit: '8' });
+    const res = await apiFetch<{ suggestions: CustomerSuggestion[] }>(
+      `/api/customers/suggest?${params.toString()}`
+    );
+    return res.suggestions;
+  }, []);
+
+  async function loadCustomers(searchOverride?: string) {
     setLoadingList(true);
     try {
+      const activeSearch = searchOverride !== undefined ? searchOverride : search;
       const params = new URLSearchParams();
-      if (search.trim()) params.set('search', search.trim());
+      if (activeSearch.trim()) params.set('search', activeSearch.trim());
       if (onlyWithBalance) params.set('onlyWithBalance', '1');
       const res = await apiFetch<{ customers: Customer[] }>(`/api/customers?${params.toString()}`);
       setCustomers(res.customers);
@@ -222,19 +237,42 @@ export function CustomersView({ initialCustomerId, settings }: CustomersViewProp
         <div className="lg:col-span-5 bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
           <div className="p-4 border-b border-stone-200 space-y-3">
             <div className="flex gap-2">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && loadCustomers()}
-                  placeholder="Name, phone, or address..."
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                />
-              </div>
+              <SearchSuggestInput<CustomerSuggestion>
+                className="flex-1"
+                inputClassName="!py-2"
+                value={search}
+                onChange={setSearch}
+                fetchSuggestions={fetchCustomerSuggestions}
+                onSelect={(item) => {
+                  setSearch(item.name);
+                  setSelectedId(item.id);
+                  loadCustomers(item.name);
+                }}
+                onEnterWithoutSelection={() => loadCustomers()}
+                getKey={(item) => item.id}
+                placeholder="Name, phone, or address..."
+                emptyText="No matching customers found in database."
+                renderItem={(item) => (
+                  <div className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-stone-900 truncate">{item.name}</div>
+                      <div className="text-[11px] text-stone-500 truncate">
+                        {item.phone}
+                        {item.address ? ` • ${item.address}` : ''}
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[11px] font-semibold shrink-0 ${
+                        item.balance_due > 0 ? 'text-amber-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {item.balance_due > 0 ? formatCurrency(item.balance_due) : 'Cleared'}
+                    </span>
+                  </div>
+                )}
+              />
               <button
-                onClick={loadCustomers}
+                onClick={() => loadCustomers()}
                 className="px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-semibold text-stone-700 cursor-pointer"
               >
                 Find

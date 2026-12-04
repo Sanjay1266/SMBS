@@ -9,11 +9,16 @@
     "dev": "node scripts/dev.js",
     "build": "npm --prefix client run build",
     "start": "node server/src/index.js",
+    "db:migrate": "node scripts/migrate-to-supabase.js",
     "test:api": "node --test server/tests/api.test.js"
   },
   "dependencies": {
+    "@supabase/server": "^1.10.0",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "pg": "^8.23.1"
   }
 }

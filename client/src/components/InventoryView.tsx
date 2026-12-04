@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowDownCircle,
   ArrowUpCircle,
@@ -6,12 +6,14 @@ import {
   History,
   PackagePlus,
   Plus,
-  Search,
   SlidersHorizontal,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { apiFetch, formatCurrency, formatDateTime } from '../api';
-import type { Product, ProductCategory, StockMovement } from '../types';
+import type { Product, ProductCategory, ProductSuggestion, StockMovement } from '../types';
+import { ProductThumbnail } from './ProductThumbnail';
+import { SearchSuggestInput } from './SearchSuggestInput';
 
 const CATEGORIES: ProductCategory[] = [
   'Pesticide',
@@ -38,6 +40,7 @@ export function InventoryView() {
   // Product Add/Edit Modal
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [showProductModal, setShowProductModal] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [formState, setFormState] = useState({
     name: '',
     category: 'Pesticide' as ProductCategory,
@@ -51,6 +54,7 @@ export function InventoryView() {
     selling_price: '',
     stock_qty: '',
     low_stock_threshold: '5',
+    image_url: '',
   });
 
   // Stock In / Adjustment Modal
@@ -60,11 +64,24 @@ export function InventoryView() {
   const [stockUnitCost, setStockUnitCost] = useState('');
   const [stockNote, setStockNote] = useState('');
 
-  async function loadInventory() {
+  const fetchProductSuggestions = useCallback(
+    async (query: string) => {
+      const params = new URLSearchParams({ q: query.trim(), limit: '8' });
+      if (categoryFilter !== 'ALL') params.set('category', categoryFilter);
+      const res = await apiFetch<{ suggestions: ProductSuggestion[] }>(
+        `/api/products/suggest?${params.toString()}`
+      );
+      return res.suggestions;
+    },
+    [categoryFilter]
+  );
+
+  async function loadInventory(searchOverride?: string) {
     setLoading(true);
     try {
+      const activeSearch = searchOverride !== undefined ? searchOverride : search;
       const params = new URLSearchParams();
-      if (search.trim()) params.set('search', search.trim());
+      if (activeSearch.trim()) params.set('search', activeSearch.trim());
       if (categoryFilter !== 'ALL') params.set('category', categoryFilter);
       if (lowStockOnly) params.set('lowStock', '1');
 
@@ -100,6 +117,7 @@ export function InventoryView() {
       selling_price: '',
       stock_qty: '0',
       low_stock_threshold: '5',
+      image_url: '',
     });
     setShowProductModal(true);
   }
@@ -119,6 +137,7 @@ export function InventoryView() {
       selling_price: String(p.selling_price),
       stock_qty: String(p.stock_qty),
       low_stock_threshold: String(p.low_stock_threshold),
+      image_url: p.image_url || '',
     });
     setShowProductModal(true);
   }
@@ -142,6 +161,7 @@ export function InventoryView() {
             cost_price: Number(formState.cost_price || 0),
             selling_price: Number(formState.selling_price),
             low_stock_threshold: Number(formState.low_stock_threshold || 5),
+            image_url: formState.image_url,
           }),
         });
       } else {
@@ -160,6 +180,7 @@ export function InventoryView() {
             selling_price: Number(formState.selling_price),
             stock_qty: Number(formState.stock_qty || 0),
             low_stock_threshold: Number(formState.low_stock_threshold || 5),
+            image_url: formState.image_url,
           }),
         });
       }
@@ -246,17 +267,48 @@ export function InventoryView() {
       {tab === 'products' ? (
         <>
           <div className="bg-white rounded-2xl border border-stone-200 p-4 flex flex-wrap items-center gap-3 shadow-xs">
-            <div className="relative flex-1 min-w-[220px]">
-              <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && loadInventory()}
-                placeholder="Search product name, brand, SKU, batch..."
-                className="w-full pl-10 pr-4 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              />
-            </div>
+            <SearchSuggestInput<ProductSuggestion>
+              className="flex-1 min-w-[220px]"
+              inputClassName="!py-2"
+              value={search}
+              onChange={setSearch}
+              fetchSuggestions={fetchProductSuggestions}
+              onSelect={(item) => {
+                setSearch(item.name);
+                loadInventory(item.name);
+              }}
+              onEnterWithoutSelection={() => loadInventory()}
+              getKey={(item) => item.id}
+              placeholder="Search product name, brand, SKU, batch..."
+              emptyText="No matching products found in database."
+              renderItem={(item) => (
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <ProductThumbnail
+                      name={item.name}
+                      category={item.category}
+                      imageUrl={item.image_url}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-stone-900 truncate">{item.name}</div>
+                      <div className="text-xs text-stone-500 truncate">
+                        {item.category}
+                        {item.brand ? ` • ${item.brand}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 text-xs">
+                    <div className="font-bold text-emerald-800">
+                      {formatCurrency(item.selling_price)}
+                    </div>
+                    <div className="text-stone-500">
+                      {item.stock_qty} {item.unit}
+                    </div>
+                  </div>
+                </div>
+              )}
+            />
 
             <select
               value={categoryFilter}
@@ -282,7 +334,7 @@ export function InventoryView() {
             </label>
 
             <button
-              onClick={loadInventory}
+              onClick={() => loadInventory()}
               className="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-sm font-medium text-stone-700 cursor-pointer"
             >
               Search
@@ -322,9 +374,19 @@ export function InventoryView() {
                       return (
                         <tr key={p.id} className="hover:bg-stone-50">
                           <td className="px-4 py-3">
-                            <div className="font-semibold text-stone-900">{p.name}</div>
-                            <div className="text-xs text-stone-500">
-                              {[p.brand, p.pack_size, p.sku].filter(Boolean).join(' • ') || p.unit}
+                            <div className="flex items-center gap-3">
+                              <ProductThumbnail
+                                name={p.name}
+                                category={p.category}
+                                imageUrl={p.image_url}
+                                size="sm"
+                              />
+                              <div>
+                                <div className="font-semibold text-stone-900">{p.name}</div>
+                                <div className="text-xs text-stone-500">
+                                  {[p.brand, p.pack_size, p.sku].filter(Boolean).join(' • ') || p.unit}
+                                </div>
+                              </div>
                             </div>
                           </td>
                           <td className="px-4 py-3">
@@ -635,6 +697,65 @@ export function InventoryView() {
                   onChange={(e) => setFormState({ ...formState, sku: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                 />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Product Image (upload to Supabase Storage or paste URL — placeholder shown if blank)
+                </label>
+                <div className="flex flex-wrap items-center gap-3">
+                  <ProductThumbnail
+                    name={formState.name || 'Preview'}
+                    category={formState.category}
+                    imageUrl={formState.image_url}
+                    size="md"
+                  />
+                  <input
+                    type="url"
+                    value={formState.image_url}
+                    onChange={(e) => setFormState({ ...formState, image_url: e.target.value })}
+                    className="flex-1 min-w-[180px] px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                    placeholder="https://... (leave empty for category placeholder)"
+                  />
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-semibold text-stone-700 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    {uploadingImage ? 'Uploading...' : 'Upload'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={uploadingImage}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        setError('');
+                        setUploadingImage(true);
+                        try {
+                          const dataBase64 = await new Promise<string>((resolve, reject) => {
+                            const reader = new FileReader();
+                            reader.onload = () => resolve(String(reader.result || ''));
+                            reader.onerror = () => reject(new Error('Failed to read image file'));
+                            reader.readAsDataURL(file);
+                          });
+                          const res = await apiFetch<{ url: string }>('/api/products/upload-image', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              filename: file.name,
+                              contentType: file.type,
+                              dataBase64,
+                            }),
+                          });
+                          setFormState((prev) => ({ ...prev, image_url: res.url }));
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : 'Image upload failed');
+                        } finally {
+                          setUploadingImage(false);
+                          e.target.value = '';
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
               </div>
 
               <div className="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-stone-200">

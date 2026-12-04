@@ -12,14 +12,14 @@ function createAuthRouter(db) {
   const router = express.Router();
   const auth = requireAuth(db);
 
-  router.get('/auth/status', (_req, res) => {
-    const adminCount = db.prepare('SELECT COUNT(*) AS count FROM admins').get().count;
-    return res.json({ needsSetup: adminCount === 0 });
+  router.get('/auth/status', async (_req, res) => {
+    const row = await db.get('SELECT COUNT(*) AS count FROM admins');
+    return res.json({ needsSetup: Number(row.count) === 0 });
   });
 
-  router.post('/auth/setup', (req, res) => {
-    const adminCount = db.prepare('SELECT COUNT(*) AS count FROM admins').get().count;
-    if (adminCount > 0) {
+  router.post('/auth/setup', async (req, res) => {
+    const row = await db.get('SELECT COUNT(*) AS count FROM admins');
+    if (Number(row.count) > 0) {
       return res.status(403).json({ error: 'Admin account is already configured.' });
     }
 
@@ -34,12 +34,15 @@ function createAuthRouter(db) {
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
     }
 
-    const info = db
-      .prepare('INSERT INTO admins (username, display_name, password_hash) VALUES (?, ?, ?)')
-      .run(username, displayName || 'Shop Admin', hashPassword(password));
-    const adminId = Number(info.lastInsertRowid);
+    const info = await db.run(
+      'INSERT INTO admins (username, display_name, password_hash) VALUES (?, ?, ?)',
+      username,
+      displayName || 'Shop Admin',
+      hashPassword(password)
+    );
+    const adminId = info.lastInsertRowid;
 
-    const session = createSession(db, adminId);
+    const session = await createSession(db, adminId);
     setSessionCookie(res, session.token);
 
     return res.status(201).json({
@@ -51,7 +54,7 @@ function createAuthRouter(db) {
     });
   });
 
-  router.post('/auth/login', (req, res) => {
+  router.post('/auth/login', async (req, res) => {
     const username = String(req.body?.username || '').trim();
     const password = String(req.body?.password || '');
 
@@ -59,37 +62,40 @@ function createAuthRouter(db) {
       return res.status(400).json({ error: 'Username and password are required.' });
     }
 
-    const admin = db
-      .prepare('SELECT id, username, display_name, password_hash FROM admins WHERE username = ?')
-      .get(username);
+    const whereClause =
+      db.dialect === 'postgres' ? 'LOWER(username) = LOWER(?)' : 'username = ?';
+    const admin = await db.get(
+      `SELECT id, username, display_name, password_hash FROM admins WHERE ${whereClause}`,
+      username
+    );
 
     if (!admin || !verifyPassword(password, admin.password_hash)) {
       return res.status(401).json({ error: 'Invalid username or password.' });
     }
 
-    const session = createSession(db, admin.id);
+    const session = await createSession(db, Number(admin.id));
     setSessionCookie(res, session.token);
 
     return res.json({
       admin: {
-        id: admin.id,
+        id: Number(admin.id),
         username: admin.username,
         displayName: admin.display_name,
       },
     });
   });
 
-  router.post('/auth/logout', (req, res) => {
-    const admin = getSessionAdmin(db, req);
+  router.post('/auth/logout', async (req, res) => {
+    const admin = await getSessionAdmin(db, req);
     if (admin?.token) {
-      db.prepare('DELETE FROM sessions WHERE token = ?').run(admin.token);
+      await db.run('DELETE FROM sessions WHERE token = ?', admin.token);
     }
     clearSessionCookie(res);
     return res.json({ ok: true });
   });
 
-  router.get('/auth/me', (req, res) => {
-    const admin = getSessionAdmin(db, req);
+  router.get('/auth/me', async (req, res) => {
+    const admin = await getSessionAdmin(db, req);
     if (!admin) {
       return res.status(401).json({ error: 'Not authenticated' });
     }
@@ -102,7 +108,7 @@ function createAuthRouter(db) {
     });
   });
 
-  router.put('/auth/password', auth, (req, res) => {
+  router.put('/auth/password', auth, async (req, res) => {
     const currentPassword = String(req.body?.currentPassword || '');
     const newPassword = String(req.body?.newPassword || '');
     const displayName = String(req.body?.displayName || '').trim();
@@ -113,31 +119,32 @@ function createAuthRouter(db) {
       });
     }
 
-    const admin = db.prepare('SELECT id, password_hash FROM admins WHERE id = ?').get(req.admin.id);
+    const admin = await db.get('SELECT id, password_hash FROM admins WHERE id = ?', req.admin.id);
     if (!admin || !verifyPassword(currentPassword, admin.password_hash)) {
       return res.status(400).json({ error: 'Current password is incorrect.' });
     }
 
     const nextHash = hashPassword(newPassword);
     if (displayName) {
-      db.prepare('UPDATE admins SET password_hash = ?, display_name = ? WHERE id = ?').run(
+      await db.run(
+        'UPDATE admins SET password_hash = ?, display_name = ? WHERE id = ?',
         nextHash,
         displayName,
         req.admin.id
       );
     } else {
-      db.prepare('UPDATE admins SET password_hash = ? WHERE id = ?').run(nextHash, req.admin.id);
+      await db.run('UPDATE admins SET password_hash = ? WHERE id = ?', nextHash, req.admin.id);
     }
 
     return res.json({ ok: true, message: 'Password updated successfully.' });
   });
 
-  router.get('/settings', auth, (_req, res) => {
-    const settings = db.prepare('SELECT * FROM shop_settings WHERE id = 1').get();
+  router.get('/settings', auth, async (_req, res) => {
+    const settings = await db.get('SELECT * FROM shop_settings WHERE id = 1');
     return res.json({ settings });
   });
 
-  router.put('/settings', auth, (req, res) => {
+  router.put('/settings', auth, async (req, res) => {
     const shopName = String(req.body?.shop_name || '').trim();
     const tagline = String(req.body?.tagline || '').trim();
     const address = String(req.body?.address || '').trim();
@@ -148,13 +155,18 @@ function createAuthRouter(db) {
       return res.status(400).json({ error: 'Shop name is required.' });
     }
 
-    db.prepare(`
-      UPDATE shop_settings
-      SET shop_name = ?, tagline = ?, address = ?, phone = ?, gstin = ?, updated_at = datetime('now')
-      WHERE id = 1
-    `).run(shopName, tagline, address, phone, gstin);
+    await db.run(
+      `UPDATE shop_settings
+       SET shop_name = ?, tagline = ?, address = ?, phone = ?, gstin = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = 1`,
+      shopName,
+      tagline,
+      address,
+      phone,
+      gstin
+    );
 
-    const settings = db.prepare('SELECT * FROM shop_settings WHERE id = 1').get();
+    const settings = await db.get('SELECT * FROM shop_settings WHERE id = 1');
     return res.json({ settings });
   });
 
