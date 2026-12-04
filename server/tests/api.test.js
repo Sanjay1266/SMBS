@@ -146,6 +146,7 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
         name: 'Neem Guard 1L',
         category: 'Pesticide',
         brand: 'AgroPure',
+        sku: 'neem-01',
         unit: 'Litre',
         pack_size: '1L',
         cost_price: 400,
@@ -158,6 +159,36 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     const product = prodRes.data.product;
     assert.equal(product.selling_price, 500);
     assert.equal(product.stock_qty, 10);
+    assert.equal(product.sku, 'NEEM-01');
+
+    // Duplicate product (same name + pack_size + unit) must be rejected with 409
+    const dupProd = await api('/api/products', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'neem guard 1l',
+        category: 'Pesticide',
+        unit: 'Litre',
+        pack_size: '1L',
+        selling_price: 500,
+      }),
+    });
+    assert.equal(dupProd.status, 409);
+    assert.equal(dupProd.data.duplicateField, 'name');
+
+    // Duplicate SKU must be rejected with 409
+    const dupSku = await api('/api/products', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Different Product',
+        category: 'Pesticide',
+        sku: 'NEEM-01',
+        unit: 'Litre',
+        pack_size: '500ml',
+        selling_price: 260,
+      }),
+    });
+    assert.equal(dupSku.status, 409);
+    assert.equal(dupSku.data.duplicateField, 'sku');
 
     // 2. Stock-In +5 units
     const stockIn = await api(`/api/products/${product.id}/stock`, {

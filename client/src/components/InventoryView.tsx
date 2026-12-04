@@ -46,6 +46,8 @@ export function InventoryView({ realtimeEvent }: InventoryViewProps) {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [showProductModal, setShowProductModal] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [productModalError, setProductModalError] = useState('');
+  const [modalSuggestions, setModalSuggestions] = useState<ProductSuggestion[]>([]);
   const [formState, setFormState] = useState({
     name: '',
     category: 'Pesticide' as ProductCategory,
@@ -111,8 +113,46 @@ export function InventoryView({ realtimeEvent }: InventoryViewProps) {
     loadInventory();
   });
 
+  // Live DB suggestions while adding a new product (prevent duplicates & offer quick Restock/Edit)
+  useEffect(() => {
+    if (!showProductModal || editingProduct) {
+      setModalSuggestions([]);
+      return;
+    }
+    const q = formState.name.trim() || formState.sku.trim();
+    if (q.length < 2) {
+      setModalSuggestions([]);
+      return;
+    }
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ q, limit: '5' });
+        const res = await apiFetch<{ suggestions: ProductSuggestion[] }>(
+          `/api/products/suggest?${params.toString()}`
+        );
+        setModalSuggestions(res.suggestions);
+      } catch {
+        setModalSuggestions([]);
+      }
+    }, 160);
+
+    return () => window.clearTimeout(timer);
+  }, [showProductModal, editingProduct, formState.name, formState.sku]);
+
+  async function resolveFullProduct(suggestion: ProductSuggestion): Promise<Product | null> {
+    const local = products.find((p) => p.id === suggestion.id);
+    if (local) return local;
+    const res = await apiFetch<{ products: Product[] }>(
+      `/api/products?search=${encodeURIComponent(suggestion.name)}`
+    );
+    return res.products.find((p) => p.id === suggestion.id) || null;
+  }
+
   function openNewProductModal() {
     setEditingProduct(null);
+    setProductModalError('');
+    setModalSuggestions([]);
     setFormState({
       name: '',
       category: 'Pesticide',
@@ -133,6 +173,8 @@ export function InventoryView({ realtimeEvent }: InventoryViewProps) {
 
   function openEditProductModal(p: Product) {
     setEditingProduct(p);
+    setProductModalError('');
+    setModalSuggestions([]);
     setFormState({
       name: p.name,
       category: p.category,
@@ -153,7 +195,7 @@ export function InventoryView({ realtimeEvent }: InventoryViewProps) {
 
   async function handleSaveProduct(e: FormEvent) {
     e.preventDefault();
-    setError('');
+    setProductModalError('');
     try {
       if (editingProduct) {
         await apiFetch(`/api/products/${editingProduct.id}`, {
@@ -196,7 +238,7 @@ export function InventoryView({ realtimeEvent }: InventoryViewProps) {
       setShowProductModal(false);
       await loadInventory();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save product');
+      setProductModalError(err instanceof Error ? err.message : 'Failed to save product');
     }
   }
 
@@ -542,6 +584,11 @@ export function InventoryView({ realtimeEvent }: InventoryViewProps) {
             <h3 className="text-lg font-bold text-stone-900 mb-4">
               {editingProduct ? 'Edit Product & Fixed Selling Price' : 'Add New Agro Product'}
             </h3>
+            {productModalError && (
+              <div className="mb-4 bg-red-50 border border-red-200 text-red-700 px-3.5 py-2.5 rounded-xl text-sm">
+                {productModalError}
+              </div>
+            )}
             <form onSubmit={handleSaveProduct} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-stone-700 mb-1">
@@ -555,6 +602,67 @@ export function InventoryView({ realtimeEvent }: InventoryViewProps) {
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                   placeholder="e.g. Confidor Super (Imidacloprid)"
                 />
+                {!editingProduct && modalSuggestions.length > 0 && (
+                  <div className="mt-2 bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2">
+                    <div className="text-xs font-semibold text-amber-900">
+                      Similar products already in inventory — restock or edit instead of creating a duplicate:
+                    </div>
+                    <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                      {modalSuggestions.map((s) => (
+                          <div
+                            key={s.id}
+                            className="flex items-center justify-between gap-2 bg-white rounded-lg px-2.5 py-2 border border-amber-200"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <ProductThumbnail
+                                name={s.name}
+                                category={s.category}
+                                imageUrl={s.image_url}
+                                size="sm"
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-stone-900 truncate">
+                                  {s.name}
+                                </div>
+                                <div className="text-[11px] text-stone-500 truncate">
+                                  {[s.category, s.brand, s.pack_size].filter(Boolean).join(' • ')} •{' '}
+                                  <span className="font-semibold text-emerald-800">
+                                    {formatCurrency(s.selling_price)}
+                                  </span>{' '}
+                                  • Stock: {s.stock_qty} {s.unit}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const resolved = await resolveFullProduct(s);
+                                  if (resolved) {
+                                    setShowProductModal(false);
+                                    openStockModal(resolved, 'IN');
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Restock (+ In)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const resolved = await resolveFullProduct(s);
+                                  if (resolved) openEditProductModal(resolved);
+                                }}
+                                className="px-2 py-1 rounded-md border border-stone-300 bg-stone-50 hover:bg-stone-100 text-stone-700 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                            </div>
+                          </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>

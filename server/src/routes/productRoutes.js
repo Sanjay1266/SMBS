@@ -15,6 +15,14 @@ function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
 
+function normalizeText(val) {
+  return String(val || '').trim().replace(/\s+/g, ' ');
+}
+
+function normalizeSku(val) {
+  return String(val || '').trim().replace(/\s+/g, '').toUpperCase();
+}
+
 function normalizeProduct(p) {
   if (!p) return p;
   return {
@@ -130,15 +138,57 @@ function createProductRouter(db) {
     return res.json({ products: products.map(normalizeProduct) });
   });
 
+  async function findProductConflict({ name, packSize, unit, sku }, excludeId = null) {
+    const idGuard = excludeId !== null ? ' AND id != ?' : '';
+    const idParams = excludeId !== null ? [excludeId] : [];
+
+    if (sku) {
+      const skuMatch = await db.get(
+        `SELECT * FROM products WHERE is_active = ${activeLiteral} AND LOWER(sku) = LOWER(?)${idGuard}`,
+        sku,
+        ...idParams
+      );
+      if (skuMatch) {
+        return {
+          duplicateField: 'sku',
+          error: `SKU "${sku}" is already assigned to "${skuMatch.name}".`,
+          existingProduct: normalizeProduct(skuMatch),
+        };
+      }
+    }
+
+    const sameProduct = await db.get(
+      `SELECT * FROM products
+       WHERE is_active = ${activeLiteral}
+         AND LOWER(name) = LOWER(?)
+         AND LOWER(pack_size) = LOWER(?)
+         AND LOWER(unit) = LOWER(?)${idGuard}`,
+      name,
+      packSize,
+      unit,
+      ...idParams
+    );
+    if (sameProduct) {
+      const packLabel = [packSize, unit].filter(Boolean).join(' ');
+      return {
+        duplicateField: 'name',
+        error: `"${sameProduct.name}" (${packLabel}) already exists with ${sameProduct.stock_qty} ${sameProduct.unit} in stock. Use Restock (+ In) or Edit instead.`,
+        existingProduct: normalizeProduct(sameProduct),
+      };
+    }
+
+    return null;
+  }
+
   router.post('/products', async (req, res) => {
     const body = req.body || {};
-    const name = String(body.name || '').trim();
-    const category = String(body.category || 'Pesticide').trim();
-    const brand = String(body.brand || '').trim();
-    const sku = String(body.sku || '').trim();
-    const unit = String(body.unit || 'Litre').trim();
-    const packSize = String(body.pack_size || '').trim();
-    const batchNo = String(body.batch_no || '').trim();
+    const name = normalizeText(body.name);
+    const category = normalizeText(body.category || 'Pesticide');
+    const brand = normalizeText(body.brand);
+    const sku = normalizeSku(body.sku);
+    const unit = normalizeText(body.unit || 'Litre');
+    const packSize = normalizeText(body.pack_size);
+    const batchNo = normalizeText(body.batch_no);
     const expiryDate = String(body.expiry_date || '').trim();
     const costPrice = round2(body.cost_price ?? 0);
     const sellingPrice = round2(body.selling_price ?? NaN);
@@ -158,6 +208,11 @@ function createProductRouter(db) {
     }
     if (!Number.isFinite(initialStock) || initialStock < 0) {
       return res.status(400).json({ error: 'Initial stock quantity cannot be negative.' });
+    }
+
+    const conflict = await findProductConflict({ name, packSize, unit, sku });
+    if (conflict) {
+      return res.status(409).json(conflict);
     }
 
     const created = await db.transaction(async (tx) => {
@@ -208,13 +263,13 @@ function createProductRouter(db) {
     if (!existing) return res.status(404).json({ error: 'Product not found.' });
 
     const body = req.body || {};
-    const name = body.name !== undefined ? String(body.name).trim() : existing.name;
-    const category = body.category !== undefined ? String(body.category).trim() : existing.category;
-    const brand = body.brand !== undefined ? String(body.brand).trim() : existing.brand;
-    const sku = body.sku !== undefined ? String(body.sku).trim() : existing.sku;
-    const unit = body.unit !== undefined ? String(body.unit).trim() : existing.unit;
-    const packSize = body.pack_size !== undefined ? String(body.pack_size).trim() : existing.pack_size;
-    const batchNo = body.batch_no !== undefined ? String(body.batch_no).trim() : existing.batch_no;
+    const name = body.name !== undefined ? normalizeText(body.name) : existing.name;
+    const category = body.category !== undefined ? normalizeText(body.category) : existing.category;
+    const brand = body.brand !== undefined ? normalizeText(body.brand) : existing.brand;
+    const sku = body.sku !== undefined ? normalizeSku(body.sku) : existing.sku;
+    const unit = body.unit !== undefined ? normalizeText(body.unit) : existing.unit;
+    const packSize = body.pack_size !== undefined ? normalizeText(body.pack_size) : existing.pack_size;
+    const batchNo = body.batch_no !== undefined ? normalizeText(body.batch_no) : existing.batch_no;
     const expiryDate = body.expiry_date !== undefined ? String(body.expiry_date).trim() : existing.expiry_date;
     const costPrice = body.cost_price !== undefined ? round2(body.cost_price) : Number(existing.cost_price);
     const sellingPrice = body.selling_price !== undefined ? round2(body.selling_price) : Number(existing.selling_price);
@@ -238,6 +293,11 @@ function createProductRouter(db) {
     }
     if (!Number.isFinite(sellingPrice) || sellingPrice < 0) {
       return res.status(400).json({ error: 'Valid fixed selling price is required.' });
+    }
+
+    const conflict = await findProductConflict({ name, packSize, unit, sku }, id);
+    if (conflict) {
+      return res.status(409).json(conflict);
     }
 
     await db.run(
