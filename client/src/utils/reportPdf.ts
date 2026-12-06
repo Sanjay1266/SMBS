@@ -3,9 +3,10 @@ import autoTable from 'jspdf-autotable';
 import type {
   DailyReportResponse,
   DayDetailResponse,
+  Sale,
   ShopSettings,
 } from '../types';
-import { formatDateTime, paymentMethodLabel } from '../api';
+import { formatAadhaar, formatDateTime, paymentMethodLabel } from '../api';
 
 function formatPdfRs(amount: number | null | undefined): string {
   const val = Number(amount || 0);
@@ -16,14 +17,23 @@ function formatPdfRs(amount: number | null | undefined): string {
   return `Rs. ${formatted}`;
 }
 
-interface ExportPdfParams {
-  report: DailyReportResponse;
+interface HeaderBannerOptions {
+  doc: jsPDF;
   settings: ShopSettings | null;
-  dayDetail?: DayDetailResponse | null;
+  rightTitle: string;
+  rightLine1: string;
+  rightLine2: string;
+  rightPill?: string;
 }
 
-export function exportDayWiseReportPdf({ report, settings, dayDetail }: ExportPdfParams): void {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+function drawHeaderBanner({
+  doc,
+  settings,
+  rightTitle,
+  rightLine1,
+  rightLine2,
+  rightPill,
+}: HeaderBannerOptions): { pageWidth: number; pageHeight: number; margin: number; contentWidth: number } {
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 14;
@@ -31,13 +41,9 @@ export function exportDayWiseReportPdf({ report, settings, dayDetail }: ExportPd
 
   const shopName = settings?.shop_name || 'Sri Murugan Agro Agencies';
   const tagline = settings?.tagline || 'Pesticides, Insecticides & Fertilizers';
-  const rangeLabel = report.range.all
-    ? 'All Time'
-    : `${report.range.from || ''} to ${report.range.to || ''}`;
 
-  // 1. Header Banner
   doc.setFillColor(6, 95, 70); // Emerald-800
-  doc.rect(0, 0, pageWidth, 34, 'F');
+  doc.rect(0, 0, pageWidth, 35, 'F');
 
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
@@ -58,28 +64,80 @@ export function exportDayWiseReportPdf({ report, settings, dayDetail }: ExportPd
     doc.text(contactParts.join('  |  '), margin, 26, { maxWidth: 112 });
   }
 
-  // Right side header metadata
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
-  doc.text('DAY-WISE SALES REPORT', pageWidth - margin, 13, { align: 'right' });
+  doc.text(rightTitle, pageWidth - margin, 12.5, { align: 'right' });
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
-  doc.text(`Period: ${rangeLabel}`, pageWidth - margin, 19.5, { align: 'right' });
-  doc.text(
-    `Generated: ${new Date().toLocaleString('en-IN', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })}`,
-    pageWidth - margin,
-    25.5,
-    { align: 'right' }
-  );
+  doc.text(rightLine1, pageWidth - margin, 18.5, { align: 'right' });
+  doc.text(rightLine2, pageWidth - margin, 24, { align: 'right' });
+  if (rightPill) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.text(rightPill, pageWidth - margin, 29.5, { align: 'right' });
+  }
+
+  return { pageWidth, pageHeight, margin, contentWidth };
+}
+
+function drawPageFooters(doc: jsPDF, shopName: string, footerLabel: string): void {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 14;
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(231, 229, 228);
+    doc.line(margin, pageHeight - 12, pageWidth - margin, pageHeight - 12);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(120, 113, 108);
+    doc.text(`${shopName} • ${footerLabel}`, margin, pageHeight - 7);
+    doc.text(`Page ${p} of ${totalPages}`, pageWidth - margin, pageHeight - 7, { align: 'right' });
+  }
+}
+
+interface ExportPdfParams {
+  report: DailyReportResponse;
+  settings: ShopSettings | null;
+  dayDetail?: DayDetailResponse | null;
+  reportTitle?: string;
+  fileNameTag?: string;
+}
+
+export function exportDayWiseReportPdf({
+  report,
+  settings,
+  dayDetail,
+  reportTitle = 'DAY-WISE SALES REPORT',
+  fileNameTag,
+}: ExportPdfParams): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const shopName = settings?.shop_name || 'Sri Murugan Agro Agencies';
+  const rangeLabel = report.range.all
+    ? 'All Time (Overall)'
+    : report.range.from === report.range.to
+      ? `Single Day: ${report.range.from || ''}`
+      : `${report.range.from || ''} to ${report.range.to || ''}`;
+
+  const generatedStr = `Generated: ${new Date().toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })}`;
+
+  const { pageHeight, margin, contentWidth } = drawHeaderBanner({
+    doc,
+    settings,
+    rightTitle: reportTitle,
+    rightLine1: `Period: ${rangeLabel}`,
+    rightLine2: generatedStr,
+  });
 
   // 2. Executive Summary Cards (3 columns x 2 rows)
-  let y = 42;
+  let y = 43;
   doc.setTextColor(28, 25, 23);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
@@ -251,17 +309,20 @@ export function exportDayWiseReportPdf({ report, settings, dayDetail }: ExportPd
         'Est. Profit',
       ],
     ],
-    body: report.days.map((d) => [
-      d.date,
-      String(d.bill_count),
-      formatPdfRs(d.total_sales),
-      formatPdfRs(d.total_cash_received),
-      formatPdfRs(d.total_gpay_received),
-      d.credit_given > 0 ? formatPdfRs(d.credit_given) : '-',
-      d.total_settled > 0 ? formatPdfRs(d.total_settled) : '-',
-      formatPdfRs(d.total_collected),
-      formatPdfRs(d.estimated_profit),
-    ]),
+    body:
+      report.days.length > 0
+        ? report.days.map((d) => [
+            d.date,
+            String(d.bill_count),
+            formatPdfRs(d.total_sales),
+            formatPdfRs(d.total_cash_received),
+            formatPdfRs(d.total_gpay_received),
+            d.credit_given > 0 ? formatPdfRs(d.credit_given) : '-',
+            d.total_settled > 0 ? formatPdfRs(d.total_settled) : '-',
+            formatPdfRs(d.total_collected),
+            formatPdfRs(d.estimated_profit),
+          ])
+        : [['No sales or credit settlements recorded for this period.', '-', '-', '-', '-', '-', '-', '-', '-']],
     foot: [
       [
         'TOTAL',
@@ -341,18 +402,167 @@ export function exportDayWiseReportPdf({ report, settings, dayDetail }: ExportPd
   }
 
   // Page numbers & footer on every page
-  const totalPages = doc.getNumberOfPages();
-  for (let p = 1; p <= totalPages; p++) {
-    doc.setPage(p);
+  drawPageFooters(doc, shopName, reportTitle);
+
+  const defaultTag = report.range.all
+    ? 'overall-all-time'
+    : report.range.from === report.range.to
+      ? `day-${report.range.from}`
+      : `${report.range.from}-to-${report.range.to}`;
+  const fileName = `sales-report-${fileNameTag || defaultTag}.pdf`;
+  doc.save(fileName);
+}
+
+export function exportInvoicePdf({
+  sale,
+  settings,
+}: {
+  sale: Sale;
+  settings: ShopSettings | null;
+}): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const shopName = settings?.shop_name || 'Sri Murugan Agro Agencies';
+
+  const { pageWidth, margin, contentWidth } = drawHeaderBanner({
+    doc,
+    settings,
+    rightTitle: 'SALES INVOICE',
+    rightLine1: `Invoice #: ${sale.invoice_no}`,
+    rightLine2: `Date: ${formatDateTime(sale.created_at)}`,
+    rightPill: `Mode: ${paymentMethodLabel(sale.payment_method)}`,
+  });
+
+  // 1. Two-column Customer & Payment Cards
+  let y = 43;
+  const colGap = 4;
+  const cardW = (contentWidth - colGap) / 2;
+
+  const billedLines = [
+    sale.customer_name || 'Walk-in Cash Customer',
+    sale.customer_phone ? `Phone: ${sale.customer_phone}` : '',
+    sale.customer_farmer_id ? `Farmer ID: ${sale.customer_farmer_id}` : '',
+    sale.customer_aadhaar_number ? `Aadhaar: ${formatAadhaar(sale.customer_aadhaar_number)}` : '',
+    sale.customer_address ? sale.customer_address : '',
+  ].filter(Boolean);
+
+  const paymentLines = [
+    `Payment Mode: ${paymentMethodLabel(sale.payment_method)}`,
+    `Bill Total: ${formatPdfRs(sale.total_amount)}`,
+    `Paid Now: ${formatPdfRs(sale.paid_amount)}`,
+    sale.credit_amount > 0 ? `Added to Balance: ${formatPdfRs(sale.credit_amount)}` : 'Balance Added: Rs. 0',
+    sale.customer_balance_due !== null && sale.customer_balance_due !== undefined
+      ? `Customer Total Due: ${formatPdfRs(sale.customer_balance_due)}`
+      : '',
+  ].filter(Boolean);
+
+  const cardH = Math.max(28, Math.max(billedLines.length, paymentLines.length) * 4.7 + 11);
+
+  const cards = [
+    {
+      x: margin,
+      title: 'BILLED TO (CUSTOMER / FARMER)',
+      lines: billedLines,
+      accent: [6, 95, 70] as [number, number, number],
+    },
+    {
+      x: margin + cardW + colGap,
+      title: 'PAYMENT & BALANCE SUMMARY',
+      lines: paymentLines,
+      accent: (sale.credit_amount > 0 ? [180, 83, 9] : [4, 120, 87]) as [number, number, number],
+    },
+  ];
+
+  cards.forEach((card) => {
+    doc.setFillColor(250, 250, 249);
     doc.setDrawColor(231, 229, 228);
-    doc.line(margin, pageHeight - 12, pageWidth - margin, pageHeight - 12);
-    doc.setFont('helvetica', 'normal');
+    doc.roundedRect(card.x, y, cardW, cardH, 2, 2, 'FD');
+
+    doc.setFillColor(...card.accent);
+    doc.rect(card.x, y + 2, 1.4, cardH - 4, 'F');
+
+    doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(120, 113, 108);
-    doc.text(`${shopName} • Day-Wise Sales & Collection Report`, margin, pageHeight - 7);
-    doc.text(`Page ${p} of ${totalPages}`, pageWidth - margin, pageHeight - 7, { align: 'right' });
+    doc.text(card.title, card.x + 4, y + 5.5);
+
+    card.lines.forEach((line, idx) => {
+      doc.setFont('helvetica', idx === 0 ? 'bold' : 'normal');
+      doc.setFontSize(idx === 0 ? 9.5 : 8);
+      doc.setTextColor(28, 25, 23);
+      doc.text(line, card.x + 4, y + 10.5 + idx * 4.5, { maxWidth: cardW - 7 });
+    });
+  });
+
+  y += cardH + 8;
+
+  // 2. Itemized Purchase Table
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(28, 25, 23);
+  doc.text('1. Itemized Purchase Details', margin, y);
+
+  autoTable(doc, {
+    startY: y + 3,
+    margin: { left: margin, right: margin },
+    theme: 'striped',
+    styles: { fontSize: 8.5, cellPadding: 2.6, textColor: [28, 25, 23] },
+    headStyles: { fillColor: [6, 95, 70], textColor: [255, 255, 255], fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [248, 250, 249] },
+    columnStyles: {
+      0: { cellWidth: 10 },
+      2: { halign: 'right', cellWidth: 26 },
+      3: { halign: 'right', cellWidth: 30 },
+      4: { halign: 'right', fontStyle: 'bold', cellWidth: 34 },
+    },
+    head: [['#', 'Item / Product', 'Qty', 'Rate', 'Line Total']],
+    body: (sale.items || []).map((item, idx) => [
+      String(idx + 1),
+      item.sold_price !== item.fixed_price
+        ? `${item.product_name}\n(Fixed rate: ${formatPdfRs(item.fixed_price)})`
+        : item.product_name,
+      `${item.qty} ${item.unit}`,
+      formatPdfRs(item.sold_price),
+      formatPdfRs(item.line_total),
+    ]),
+  });
+
+  const afterItemsY =
+    (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || y + 30;
+  y = afterItemsY + 7;
+
+  // 3. Bill Totals Summary Table (right-aligned card/table)
+  const summaryBody: string[][] = [
+    ['Subtotal', formatPdfRs(sale.subtotal)],
+    ...(sale.discount_amount > 0 ? [['Discount', `-${formatPdfRs(sale.discount_amount)}`]] : []),
+    ['Bill Total', formatPdfRs(sale.total_amount)],
+    ['Paid Now', formatPdfRs(sale.paid_amount)],
+    ...(sale.credit_amount > 0 ? [['Added to Customer Balance', formatPdfRs(sale.credit_amount)]] : []),
+  ];
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: pageWidth - margin - 82, right: margin },
+    theme: 'grid',
+    styles: { fontSize: 8.5, cellPadding: 2.3, textColor: [28, 25, 23] },
+    columnStyles: {
+      0: { fontStyle: 'bold', fillColor: [250, 250, 249] },
+      1: { halign: 'right', fontStyle: 'bold' },
+    },
+    body: summaryBody,
+  });
+
+  const afterTotalsY =
+    (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || y + 28;
+
+  if (sale.notes) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(87, 83, 78);
+    doc.text('Notes / Remarks:', margin, afterTotalsY + 7);
+    doc.setFont('helvetica', 'normal');
+    doc.text(sale.notes, margin, afterTotalsY + 11.5, { maxWidth: contentWidth });
   }
 
-  const fileName = `sales-report-${report.range.all ? 'all-time' : `${report.range.from}-to-${report.range.to}`}.pdf`;
-  doc.save(fileName);
+  drawPageFooters(doc, shopName, `Invoice ${sale.invoice_no}`);
+  doc.save(`invoice-${sale.invoice_no}.pdf`);
 }

@@ -49,6 +49,8 @@ export function ReportsView({ settings, realtimeEvent }: ReportsViewProps) {
   const [dayDetail, setDayDetail] = useState<DayDetailResponse | null>(null);
   const [loadingDay, setLoadingDay] = useState(false);
   const [invoiceSale, setInvoiceSale] = useState<Sale | null>(null);
+  const [singleDayDate, setSingleDayDate] = useState(defaultTo);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
 
   const loadReport = useCallback(async () => {
     setLoading(true);
@@ -72,6 +74,7 @@ export function ReportsView({ settings, realtimeEvent }: ReportsViewProps) {
 
   const loadDayDetail = useCallback(async (dateStr: string) => {
     setSelectedDay(dateStr);
+    setSingleDayDate(dateStr);
     setLoadingDay(true);
     try {
       const res = await apiFetch<DayDetailResponse>(`/api/reports/day/${dateStr}`);
@@ -112,23 +115,88 @@ export function ReportsView({ settings, realtimeEvent }: ReportsViewProps) {
   }
 
   async function handleDownloadPdf() {
-    if (!report || report.days.length === 0) return;
-
-    // If a day is selected, include its transactions; if only 1 day is in the report, fetch its transactions automatically.
-    let detailForPdf = dayDetail;
-    if (!detailForPdf && report.days.length === 1) {
-      try {
-        detailForPdf = await apiFetch<DayDetailResponse>(`/api/reports/day/${report.days[0].date}`);
-      } catch {
-        detailForPdf = null;
+    if (!report) return;
+    setDownloadingKey('current');
+    try {
+      let detailForPdf = dayDetail;
+      if (!detailForPdf && report.days.length === 1) {
+        try {
+          detailForPdf = await apiFetch<DayDetailResponse>(`/api/reports/day/${report.days[0].date}`);
+        } catch {
+          detailForPdf = null;
+        }
       }
+      exportDayWiseReportPdf({
+        report,
+        settings,
+        dayDetail: detailForPdf,
+      });
+    } finally {
+      setDownloadingKey(null);
     }
+  }
 
-    exportDayWiseReportPdf({
-      report,
-      settings,
-      dayDetail: detailForPdf,
-    });
+  async function downloadPresetPdf(
+    preset: 'day' | 'week' | 'month' | 'overall',
+    explicitDate?: string
+  ) {
+    const key = explicitDate ? `row-${explicitDate}` : preset;
+    setDownloadingKey(key);
+    setError('');
+    try {
+      const today = new Date();
+      const todayStr = toIsoDate(today);
+      const params = new URLSearchParams();
+      let reportTitle = 'DAY-WISE SALES REPORT';
+      let fileNameTag: string = preset;
+      let targetDayForDetail: string | null = null;
+
+      if (preset === 'day') {
+        const dayStr = explicitDate || singleDayDate || todayStr;
+        params.set('from', dayStr);
+        params.set('to', dayStr);
+        reportTitle = `DAILY SALES REPORT (${dayStr})`;
+        fileNameTag = `day-${dayStr}`;
+        targetDayForDetail = dayStr;
+      } else if (preset === 'week') {
+        const start = new Date(today.getTime() - 6 * 86400 * 1000);
+        const fromStr = toIsoDate(start);
+        params.set('from', fromStr);
+        params.set('to', todayStr);
+        reportTitle = 'WEEKLY SALES REPORT (LAST 7 DAYS)';
+        fileNameTag = `week-${fromStr}-to-${todayStr}`;
+      } else if (preset === 'month') {
+        const firstOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+        const fromStr = toIsoDate(firstOfMonth);
+        params.set('from', fromStr);
+        params.set('to', todayStr);
+        reportTitle = 'MONTHLY SALES REPORT';
+        fileNameTag = `month-${fromStr.slice(0, 7)}`;
+      } else {
+        params.set('all', '1');
+        reportTitle = 'OVERALL SALES REPORT (ALL TIME)';
+        fileNameTag = 'overall-all-time';
+      }
+
+      const [presetReport, presetDayDetail] = await Promise.all([
+        apiFetch<DailyReportResponse>(`/api/reports/daily?${params.toString()}`),
+        targetDayForDetail
+          ? apiFetch<DayDetailResponse>(`/api/reports/day/${targetDayForDetail}`).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      exportDayWiseReportPdf({
+        report: presetReport,
+        settings,
+        dayDetail: presetDayDetail,
+        reportTitle,
+        fileNameTag,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate PDF report');
+    } finally {
+      setDownloadingKey(null);
+    }
   }
 
   async function openInvoice(saleId: number) {
@@ -150,12 +218,71 @@ export function ReportsView({ settings, realtimeEvent }: ReportsViewProps) {
         <button
           type="button"
           onClick={handleDownloadPdf}
-          disabled={!report || report.days.length === 0}
+          disabled={!report || downloadingKey !== null}
           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-sm font-semibold shadow-sm cursor-pointer"
         >
           <FileDown className="w-4 h-4" />
-          Download PDF
+          {downloadingKey === 'current' ? 'Generating PDF...' : 'Download Current View PDF'}
         </button>
+      </div>
+
+      {/* Quick Separate PDF Downloads: 1-Day, Week, Month, Overall */}
+      <div className="bg-emerald-50/70 rounded-2xl border border-emerald-200 p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+        <div>
+          <div className="text-xs font-bold uppercase tracking-wide text-emerald-900">
+            Quick PDF Downloads
+          </div>
+          <p className="text-xs text-emerald-800/80">
+            Download separate structured PDF reports for a single day, week, month, or overall all-time.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 bg-white border border-emerald-200 rounded-xl p-1">
+            <input
+              type="date"
+              value={singleDayDate}
+              onChange={(e) => setSingleDayDate(e.target.value)}
+              aria-label="Single day PDF date"
+              className="px-2 py-1 text-xs rounded-lg border border-stone-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+            />
+            <button
+              type="button"
+              disabled={!singleDayDate || downloadingKey !== null}
+              onClick={() => downloadPresetPdf('day')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              {downloadingKey === 'day' ? 'Generating...' : '1-Day PDF'}
+            </button>
+          </div>
+          <button
+            type="button"
+            disabled={downloadingKey !== null}
+            onClick={() => downloadPresetPdf('week')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-100/70 disabled:opacity-50 text-emerald-900 border border-emerald-300 text-xs font-semibold cursor-pointer"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            {downloadingKey === 'week' ? 'Generating...' : 'Week PDF (7D)'}
+          </button>
+          <button
+            type="button"
+            disabled={downloadingKey !== null}
+            onClick={() => downloadPresetPdf('month')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-100/70 disabled:opacity-50 text-emerald-900 border border-emerald-300 text-xs font-semibold cursor-pointer"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            {downloadingKey === 'month' ? 'Generating...' : 'Month PDF'}
+          </button>
+          <button
+            type="button"
+            disabled={downloadingKey !== null}
+            onClick={() => downloadPresetPdf('overall')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            {downloadingKey === 'overall' ? 'Generating...' : 'Overall PDF'}
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -314,18 +441,19 @@ export function ReportsView({ settings, realtimeEvent }: ReportsViewProps) {
                 <th className="px-4 py-3 text-right">Debt Settled</th>
                 <th className="px-4 py-3 text-right">Total Collected</th>
                 <th className="px-4 py-3 text-right">Est. Profit</th>
+                <th className="px-4 py-3 text-right">Day PDF</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100">
               {loading ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-stone-500">
+                  <td colSpan={10} className="px-4 py-8 text-center text-stone-500">
                     Loading day-wise report...
                   </td>
                 </tr>
               ) : !report || report.days.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-stone-500">
+                  <td colSpan={10} className="px-4 py-8 text-center text-stone-500">
                     No sales or credit settlements recorded in this date range.
                   </td>
                 </tr>
@@ -371,6 +499,21 @@ export function ReportsView({ settings, realtimeEvent }: ReportsViewProps) {
                       <td className="px-4 py-3 text-right font-semibold text-stone-800">
                         {formatCurrency(d.estimated_profit)}
                       </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          disabled={downloadingKey !== null}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            downloadPresetPdf('day', d.date);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          title={`Download 1-day PDF for ${d.date}`}
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                          {downloadingKey === `row-${d.date}` ? '...' : 'PDF'}
+                        </button>
+                      </td>
                     </tr>
                   );
                 })
@@ -390,16 +533,27 @@ export function ReportsView({ settings, realtimeEvent }: ReportsViewProps) {
                 Transactions on {selectedDay}
               </h3>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedDay(null);
-                setDayDetail(null);
-              }}
-              className="text-xs font-medium text-stone-500 hover:text-stone-800 cursor-pointer"
-            >
-              Close
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={downloadingKey !== null}
+                onClick={() => downloadPresetPdf('day', selectedDay)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                {downloadingKey === `row-${selectedDay}` ? 'Generating...' : 'Download Day PDF'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDay(null);
+                  setDayDetail(null);
+                }}
+                className="text-xs font-medium text-stone-500 hover:text-stone-800 cursor-pointer px-2 py-1"
+              >
+                Close
+              </button>
+            </div>
           </div>
 
           {loadingDay || !dayDetail ? (
