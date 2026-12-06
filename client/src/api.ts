@@ -103,6 +103,46 @@ export function formatDateTime(iso: string | null | undefined): string {
   });
 }
 
+export function normalizePhoneNumber(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+  return digits;
+}
+
+export function validatePhoneNumber(raw: string): {
+  valid: boolean;
+  normalized: string;
+  error: string;
+} {
+  const normalized = normalizePhoneNumber(raw);
+  if (!normalized) {
+    return { valid: false, normalized: '', error: 'Mobile number is required.' };
+  }
+  if (normalized.length < 10) {
+    return {
+      valid: false,
+      normalized,
+      error: `Enter 10 digits (${normalized.length}/10 entered).`,
+    };
+  }
+  if (normalized.length > 10) {
+    return {
+      valid: false,
+      normalized,
+      error: 'Mobile number must be exactly 10 digits.',
+    };
+  }
+  if (!/^[6-9]\d{9}$/.test(normalized) || /^(\d)\1{9}$/.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: 'Enter a valid 10-digit Indian mobile starting with 6–9.',
+    };
+  }
+  return { valid: true, normalized, error: '' };
+}
+
 export function formatAadhaar(aadhaar: string | null | undefined): string {
   const digits = String(aadhaar || '').replace(/\D/g, '');
   if (!digits) return '';

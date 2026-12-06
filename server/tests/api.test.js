@@ -204,6 +204,17 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     assert.equal(stockIn.data.product.stock_qty, 15);
 
     // 3. Create customer with name, normalized phone, aadhaar, farmer_id, and validate dedup
+    for (const invalidPhone of ['1234567890', '9999999999', '98765']) {
+      const badPhoneRes = await api('/api/customers', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Invalid Phone User',
+          phone: invalidPhone,
+        }),
+      });
+      assert.equal(badPhoneRes.status, 400);
+    }
+
     const badAadhaar = await api('/api/customers', {
       method: 'POST',
       body: JSON.stringify({

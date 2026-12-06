@@ -11,7 +11,7 @@ import {
   UserPlus,
   AlertCircle,
 } from 'lucide-react';
-import { apiFetch, formatAadhaar, formatCurrency } from '../api';
+import { apiFetch, formatAadhaar, formatCurrency, validatePhoneNumber } from '../api';
 import type {
   Customer,
   CustomerMatch,
@@ -302,6 +302,9 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
   const maxAllowedDiscount = Math.max(0, round2(subtotal - minAllowedBillTotal));
   const billTotal = Math.max(0, round2(subtotal - Math.min(discountVal, subtotal)));
 
+  const walkInPhoneCheck = useMemo(() => validatePhoneNumber(walkInPhone), [walkInPhone]);
+  const newCustPhoneCheck = useMemo(() => validatePhoneNumber(newCustPhone), [newCustPhone]);
+
   const validationError = useMemo(() => {
     for (const line of cart) {
       const rate = Number(line.soldPrice);
@@ -335,8 +338,11 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
         return `Partial payment must be more than ₹0 and less than ${formatCurrency(billTotal)}.`;
       }
     }
+    if (!selectedCustomerId && walkInPhone.trim() && !walkInPhoneCheck.valid) {
+      return `Walk-in phone: ${walkInPhoneCheck.error}`;
+    }
     return '';
-  }, [cart, discount, rawDiscountNum, discountVal, subtotal, billTotal, minAllowedBillTotal, maxAllowedDiscount, paymentMethod, partialPaid]);
+  }, [cart, discount, rawDiscountNum, discountVal, subtotal, billTotal, minAllowedBillTotal, maxAllowedDiscount, paymentMethod, partialPaid, selectedCustomerId, walkInPhone, walkInPhoneCheck]);
 
   let paidNow = billTotal;
   let creditAdded = 0;
@@ -363,6 +369,11 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
     e.preventDefault();
     setNewCustError('');
 
+    if (!newCustPhoneCheck.valid) {
+      setNewCustError(newCustPhoneCheck.error);
+      return;
+    }
+
     const aadhaarDigits = newCustAadhaar.replace(/\D/g, '');
     if (aadhaarDigits && aadhaarDigits.length !== 12) {
       setNewCustError('Aadhaar card number must be exactly 12 digits.');
@@ -375,7 +386,7 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
         method: 'POST',
         body: JSON.stringify({
           name: newCustName,
-          phone: newCustPhone,
+          phone: newCustPhoneCheck.normalized,
           aadhaar_number: aadhaarDigits || null,
           farmer_id: newCustFarmerId.trim() || null,
           address: newCustAddress,
@@ -417,9 +428,14 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
       return;
     }
 
+    const normalizedWalkInPhone = walkInPhone.trim()
+      ? walkInPhoneCheck.valid
+        ? walkInPhoneCheck.normalized
+        : walkInPhone.trim()
+      : '';
     const walkInLabel =
-      !selectedCustomerId && (walkInName.trim() || walkInPhone.trim())
-        ? `Walk-in: ${[walkInName.trim(), walkInPhone.trim()].filter(Boolean).join(' • ')}`
+      !selectedCustomerId && (walkInName.trim() || normalizedWalkInPhone)
+        ? `Walk-in: ${[walkInName.trim(), normalizedWalkInPhone].filter(Boolean).join(' • ')}`
         : '';
     const combinedNotes = [walkInLabel, billNotes.trim()].filter(Boolean).join(' | ');
 
@@ -747,11 +763,38 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                     </label>
                     <input
                       type="tel"
+                      inputMode="numeric"
+                      maxLength={14}
                       value={walkInPhone}
                       onChange={(e) => setWalkInPhone(e.target.value)}
-                      placeholder="Enter phone to check DB..."
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      placeholder="10-digit mobile (checks DB)..."
+                      className={`w-full px-2.5 py-1.5 rounded-lg border bg-white text-xs focus:outline-none focus:ring-2 ${
+                        walkInPhone.trim()
+                          ? walkInPhoneCheck.valid
+                            ? 'border-emerald-400 focus:ring-emerald-600'
+                            : 'border-red-300 focus:ring-red-500'
+                          : 'border-stone-300 focus:ring-emerald-600'
+                      }`}
                     />
+                    {walkInPhone.trim() && (
+                      <div
+                        className={`mt-1 flex items-center gap-1 text-[10px] font-medium ${
+                          walkInPhoneCheck.valid ? 'text-emerald-700' : 'text-red-600'
+                        }`}
+                      >
+                        {walkInPhoneCheck.valid ? (
+                          <>
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                            <span>Verified ({walkInPhoneCheck.normalized})</span>
+                          </>
+                        ) : (
+                          <>
+                            <AlertCircle className="w-3 h-3 shrink-0" />
+                            <span>{walkInPhoneCheck.error}</span>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label className="block text-[10px] uppercase font-semibold text-stone-500 mb-0.5">
@@ -1178,12 +1221,39 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                 <label className="block text-xs font-semibold text-stone-700 mb-1">Phone Number *</label>
                 <input
                   type="tel"
+                  inputMode="numeric"
+                  maxLength={14}
                   required
                   value={newCustPhone}
                   onChange={(e) => setNewCustPhone(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
+                    newCustPhone.trim()
+                      ? newCustPhoneCheck.valid
+                        ? 'border-emerald-400 focus:ring-emerald-600'
+                        : 'border-red-300 focus:ring-red-500'
+                      : 'border-stone-300 focus:ring-emerald-600'
+                  }`}
                   placeholder="10-digit mobile number"
                 />
+                {newCustPhone.trim() && (
+                  <div
+                    className={`mt-1 flex items-center gap-1 text-xs font-medium ${
+                      newCustPhoneCheck.valid ? 'text-emerald-700' : 'text-red-600'
+                    }`}
+                  >
+                    {newCustPhoneCheck.valid ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Verified 10-digit mobile ({newCustPhoneCheck.normalized})</span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{newCustPhoneCheck.error}</span>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>

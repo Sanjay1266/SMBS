@@ -73,8 +73,8 @@ function validateCustomerInput(body, existing = null) {
   if (!name || name.length < 2) {
     return { error: 'Customer name must be at least 2 characters.' };
   }
-  if (!phone || !/^\d{10,15}$/.test(phone)) {
-    return { error: 'Enter a valid 10-to-15 digit phone number.' };
+  if (!phone || !/^[6-9]\d{9}$/.test(phone) || /^(\d)\1{9}$/.test(phone)) {
+    return { error: 'Enter a valid 10-digit mobile number starting with 6–9.' };
   }
   if (aadhaarNumber !== null) {
     if (!/^\d{12}$/.test(aadhaarNumber) || /^(\d)\1{11}$/.test(aadhaarNumber)) {

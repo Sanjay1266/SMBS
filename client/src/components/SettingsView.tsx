@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { CheckCircle2, Lock, Store } from 'lucide-react';
-import { apiFetch } from '../api';
+import { AlertCircle, CheckCircle2, Lock, Store } from 'lucide-react';
+import { apiFetch, validatePhoneNumber } from '../api';
 import type { AdminUser, ShopSettings } from '../types';
 
 interface SettingsViewProps {
@@ -28,14 +28,23 @@ export function SettingsView({ admin, settings, onSettingsUpdated }: SettingsVie
   const [pwSaved, setPwSaved] = useState('');
   const [pwError, setPwError] = useState('');
 
+  const shopPhoneCheck = shopForm.phone.trim() ? validatePhoneNumber(shopForm.phone) : null;
+
   async function handleSaveShop(e: FormEvent) {
     e.preventDefault();
     setShopSaved('');
     setShopError('');
+    if (shopPhoneCheck && !shopPhoneCheck.valid) {
+      setShopError(shopPhoneCheck.error);
+      return;
+    }
     try {
       const res = await apiFetch<{ settings: ShopSettings }>('/api/settings', {
         method: 'PUT',
-        body: JSON.stringify(shopForm),
+        body: JSON.stringify({
+          ...shopForm,
+          phone: shopPhoneCheck ? shopPhoneCheck.normalized : '',
+        }),
       });
       onSettingsUpdated(res.settings);
       setShopSaved('Shop profile updated.');
@@ -122,11 +131,39 @@ export function SettingsView({ admin, settings, onSettingsUpdated }: SettingsVie
           <div>
             <label className="block text-xs font-semibold text-stone-700 mb-1">Phone Number</label>
             <input
-              type="text"
+              type="tel"
+              inputMode="numeric"
+              maxLength={14}
               value={shopForm.phone}
               onChange={(e) => setShopForm({ ...shopForm, phone: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+              placeholder="10-digit shop mobile number"
+              className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
+                shopPhoneCheck
+                  ? shopPhoneCheck.valid
+                    ? 'border-emerald-400 focus:ring-emerald-600'
+                    : 'border-red-300 focus:ring-red-500'
+                  : 'border-stone-300 focus:ring-emerald-600'
+              }`}
             />
+            {shopPhoneCheck && (
+              <div
+                className={`mt-1 flex items-center gap-1 text-xs font-medium ${
+                  shopPhoneCheck.valid ? 'text-emerald-700' : 'text-red-600'
+                }`}
+              >
+                {shopPhoneCheck.valid ? (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Verified 10-digit mobile ({shopPhoneCheck.normalized})</span>
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{shopPhoneCheck.error}</span>
+                  </>
+                )}
+              </div>
+            )}
           </div>
           <div>
             <label className="block text-xs font-semibold text-stone-700 mb-1">

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
+  AlertCircle,
   Banknote,
   CheckCircle2,
   Edit3,
@@ -11,7 +12,14 @@ import {
   UserPlus,
   Wallet,
 } from 'lucide-react';
-import { apiFetch, formatAadhaar, formatCurrency, formatDateTime, paymentMethodLabel } from '../api';
+import {
+  apiFetch,
+  formatAadhaar,
+  formatCurrency,
+  formatDateTime,
+  paymentMethodLabel,
+  validatePhoneNumber,
+} from '../api';
 import type {
   Customer,
   CustomerMatch,
@@ -206,9 +214,16 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
     setShowCustModal(true);
   }
 
+  const custPhoneCheck = validatePhoneNumber(custForm.phone);
+
   async function handleSaveCustomer(e: FormEvent) {
     e.preventDefault();
     setCustModalError('');
+
+    if (!custPhoneCheck.valid) {
+      setCustModalError(custPhoneCheck.error);
+      return;
+    }
 
     const aadhaarDigits = custForm.aadhaar_number.replace(/\D/g, '');
     if (aadhaarDigits && aadhaarDigits.length !== 12) {
@@ -218,7 +233,7 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
 
     const payload = {
       name: custForm.name,
-      phone: custForm.phone,
+      phone: custPhoneCheck.normalized,
       aadhaar_number: aadhaarDigits || null,
       farmer_id: custForm.farmer_id.trim() || null,
       address: custForm.address,
@@ -811,12 +826,39 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
                 </label>
                 <input
                   type="tel"
+                  inputMode="numeric"
+                  maxLength={14}
                   required
                   value={custForm.phone}
                   onChange={(e) => setCustForm({ ...custForm, phone: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
+                    custForm.phone.trim()
+                      ? custPhoneCheck.valid
+                        ? 'border-emerald-400 focus:ring-emerald-600'
+                        : 'border-red-300 focus:ring-red-500'
+                      : 'border-stone-300 focus:ring-emerald-600'
+                  }`}
                   placeholder="10-digit mobile number"
                 />
+                {custForm.phone.trim() && (
+                  <div
+                    className={`mt-1 flex items-center gap-1 text-xs font-medium ${
+                      custPhoneCheck.valid ? 'text-emerald-700' : 'text-red-600'
+                    }`}
+                  >
+                    {custPhoneCheck.valid ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Verified 10-digit mobile ({custPhoneCheck.normalized})</span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{custPhoneCheck.error}</span>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>

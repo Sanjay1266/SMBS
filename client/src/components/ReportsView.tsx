@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Banknote,
   CalendarDays,
-  Download,
+  FileDown,
   IndianRupee,
   Printer,
   Receipt,
@@ -17,6 +17,7 @@ import type {
   Sale,
   ShopSettings,
 } from '../types';
+import { exportDayWiseReportPdf } from '../utils/reportPdf';
 import { InvoiceModal } from './InvoiceModal';
 
 interface ReportsViewProps {
@@ -110,44 +111,24 @@ export function ReportsView({ settings, realtimeEvent }: ReportsViewProps) {
     setToDate(todayStr);
   }
 
-  function exportCsv() {
+  async function handleDownloadPdf() {
     if (!report || report.days.length === 0) return;
-    const headers = [
-      'Date',
-      'Bills',
-      'Total Sales',
-      'Cash (Sales)',
-      'GPay (Sales)',
-      'Credit Given',
-      'Cash (Settled)',
-      'GPay (Settled)',
-      'Total Cash Received',
-      'Total GPay Received',
-      'Total Collected',
-      'Est. Profit',
-    ];
-    const rows = report.days.map((d) => [
-      d.date,
-      d.bill_count,
-      d.total_sales,
-      d.cash_sales,
-      d.gpay_sales,
-      d.credit_given,
-      d.cash_settled,
-      d.gpay_settled,
-      d.total_cash_received,
-      d.total_gpay_received,
-      d.total_collected,
-      d.estimated_profit,
-    ]);
-    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `day-wise-sales-report-${allTime ? 'all' : `${fromDate}-to-${toDate}`}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+
+    // If a day is selected, include its transactions; if only 1 day is in the report, fetch its transactions automatically.
+    let detailForPdf = dayDetail;
+    if (!detailForPdf && report.days.length === 1) {
+      try {
+        detailForPdf = await apiFetch<DayDetailResponse>(`/api/reports/day/${report.days[0].date}`);
+      } catch {
+        detailForPdf = null;
+      }
+    }
+
+    exportDayWiseReportPdf({
+      report,
+      settings,
+      dayDetail: detailForPdf,
+    });
   }
 
   async function openInvoice(saleId: number) {
@@ -168,12 +149,12 @@ export function ReportsView({ settings, realtimeEvent }: ReportsViewProps) {
         </div>
         <button
           type="button"
-          onClick={exportCsv}
+          onClick={handleDownloadPdf}
           disabled={!report || report.days.length === 0}
           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-sm font-semibold shadow-sm cursor-pointer"
         >
-          <Download className="w-4 h-4" />
-          Export CSV
+          <FileDown className="w-4 h-4" />
+          Download PDF
         </button>
       </div>
 
