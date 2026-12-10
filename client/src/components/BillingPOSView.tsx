@@ -70,7 +70,6 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
   const [walkInName, setWalkInName] = useState('');
   const [walkInMatches, setWalkInMatches] = useState<CustomerMatch[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
-  const [useBanaCredit, setUseBanaCredit] = useState(false);
   const [partialPaid, setPartialPaid] = useState('');
   const [discount, setDiscount] = useState('');
   const [billNotes, setBillNotes] = useState('');
@@ -413,12 +412,6 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
     }
   }
 
-  const banaCreditAvailable = selectedCustomer ? Math.max(0, round2(selectedCustomer.bana_credit || 0)) : 0;
-  const effectiveUseBanaCredit =
-    Boolean(selectedCustomer && banaCreditAvailable > 0 && useBanaCredit && creditAdded > 0);
-  const banaOffsetOnSale = effectiveUseBanaCredit ? Math.min(banaCreditAvailable, creditAdded) : 0;
-  const netAddedToDebt = Math.max(0, round2(creditAdded - banaOffsetOnSale));
-
   async function handleCheckout() {
     setError('');
     setSuccessMsg('');
@@ -452,7 +445,6 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
         customer_id: selectedCustomerId || null,
         payment_method: paymentMethod,
         paid_amount: paymentMethod === 'PARTIAL_CASH' || paymentMethod === 'PARTIAL_GPAY' ? paidNow : undefined,
-        use_bana_credit: effectiveUseBanaCredit,
         discount_amount: discountVal,
         expected_total: billTotal,
         notes: combinedNotes,
@@ -472,7 +464,6 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
       setCart([]);
       setDiscount('');
       setPartialPaid('');
-      setUseBanaCredit(false);
       setBillNotes('');
       setWalkInName('');
       setWalkInPhone('');
@@ -736,24 +727,17 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
 
             {selectedCustomer ? (
               <div className="space-y-1 pt-1 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-stone-600 truncate max-w-[50%]">
+                <div className="flex items-center justify-between">
+                  <span className="text-stone-600 truncate max-w-[60%]">
                     {selectedCustomer.address || 'No address saved'}
                   </span>
-                  <div className="flex items-center gap-2">
-                    {selectedCustomer.bana_credit > 0 && (
-                      <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">
-                        bana_credit: {formatCurrency(selectedCustomer.bana_credit)}
-                      </span>
-                    )}
-                    <span
-                      className={`font-semibold ${
-                        selectedCustomer.balance_due > 0 ? 'text-amber-700' : 'text-emerald-700'
-                      }`}
-                    >
-                      Debt: {formatCurrency(selectedCustomer.balance_due)}
-                    </span>
-                  </div>
+                  <span
+                    className={`font-semibold ${
+                      selectedCustomer.balance_due > 0 ? 'text-amber-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    Existing Balance: {formatCurrency(selectedCustomer.balance_due)}
+                  </span>
                 </div>
                 {(selectedCustomer.farmer_id || selectedCustomer.aadhaar_number) && (
                   <div className="flex flex-wrap gap-2 text-[11px] text-stone-500">
@@ -1051,28 +1035,6 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                 Pay Later
               </button>
             </div>
-            {selectedCustomer && selectedCustomer.bana_credit > 0 && (
-              <label className="flex items-start gap-2 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-xs text-emerald-900 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={useBanaCredit}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setUseBanaCredit(checked);
-                    if (checked && (paymentMethod === 'CASH' || paymentMethod === 'GPAY')) {
-                      setPaymentMethod('CREDIT');
-                    }
-                  }}
-                  className="mt-0.5 rounded border-emerald-400 text-emerald-700"
-                />
-                <span>
-                  Adjust from Farmer&apos;s <code className="font-mono font-semibold">bana_credit</code> (
-                  <strong>{formatCurrency(selectedCustomer.bana_credit)}</strong> available)
-                  {creditAdded === 0 && useBanaCredit ? ' — switched to Pay Later/Adjust mode.' : '.'}
-                </span>
-              </label>
-            )}
-
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -1164,21 +1126,15 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
             </div>
             {creditAdded > 0 && (
               <div className="flex justify-between text-xs text-amber-700 font-semibold">
-                <span>Unpaid Amount on Bill</span>
+                <span>Added to Customer Balance</span>
                 <span>{formatCurrency(creditAdded)}</span>
-              </div>
-            )}
-            {banaOffsetOnSale > 0 && (
-              <div className="flex justify-between text-xs text-indigo-700 font-semibold">
-                <span>Adjusted via bana_credit</span>
-                <span>-{formatCurrency(banaOffsetOnSale)}</span>
               </div>
             )}
             {selectedCustomer && creditAdded > 0 && (
               <div className="flex justify-between text-xs text-stone-600 pt-1 border-t border-stone-200">
-                <span>New Item Debt for {selectedCustomer.name}</span>
+                <span>New Total Balance for {selectedCustomer.name}</span>
                 <span className="font-bold text-amber-800">
-                  {formatCurrency(selectedCustomer.balance_due + netAddedToDebt)}
+                  {formatCurrency(selectedCustomer.balance_due + creditAdded)}
                 </span>
               </div>
             )}

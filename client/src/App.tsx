@@ -113,7 +113,6 @@ export default function App() {
   const navItems: { id: Tab; label: string; icon: typeof LayoutDashboard }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'pos', label: 'Billing Counter', icon: ShoppingCart },
-    { id: 'banana', label: 'Banana Billing', icon: Scale },
     { id: 'inventory', label: 'Inventory (In/Out)', icon: Package },
     { id: 'customers', label: 'Customers & Credit', icon: Users },
     { id: 'sales', label: 'Sales History', icon: Receipt },
@@ -163,6 +162,20 @@ export default function App() {
               </button>
             );
           })}
+          <div className="hidden md:block pt-3 mt-2 border-t border-emerald-900/90 px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+            Separate Procurement
+          </div>
+          <button
+            onClick={() => handleNavigate('banana')}
+            className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition whitespace-nowrap cursor-pointer ${
+              activeTab === 'banana'
+                ? 'bg-amber-600 text-white shadow-sm'
+                : 'text-amber-200 hover:bg-emerald-900/70 hover:text-amber-100'
+            }`}
+          >
+            <Scale className="w-4 h-4 shrink-0" />
+            <span>Banana Billing</span>
+          </button>
         </nav>
 
         <div className="p-4 border-t border-emerald-900 flex items-center justify-between gap-2">
