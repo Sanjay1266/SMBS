@@ -140,6 +140,9 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
   // Right panel tabs inside Weight Billing
   const [rightTab, setRightTab] = useState<'receipts' | 'settlements'>('receipts');
   const [busyAction, setBusyAction] = useState(false);
+  const [showQuickPartialPayout, setShowQuickPartialPayout] = useState(false);
+  const [quickPayoutAmt, setQuickPayoutAmt] = useState('');
+  const [quickPayoutNote, setQuickPayoutNote] = useState('');
 
   // Banana Receipt preview / print / PDF modal
   const [receiptModal, setReceiptModal] = useState<BananaIntake | null>(null);
@@ -209,6 +212,12 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
     }, 180);
     return () => window.clearTimeout(timer);
   }, [showNewFarmer, newPhone, newAadhaar, newFarmerId, newName]);
+
+  useEffect(() => {
+    setShowQuickPartialPayout(false);
+    setQuickPayoutAmt('');
+    setQuickPayoutNote('');
+  }, [selectedFarmerId]);
 
   const selectedFarmer = useMemo(
     () => customers.find((c) => c.id === Number(selectedFarmerId)) || null,
@@ -531,9 +540,28 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
     }
   }
 
-  async function handlePayoutBanaCredit(farmer: Customer, method: 'CASH' | 'GPAY') {
+  async function handlePayoutBanaCredit(
+    farmer: Customer,
+    method: 'CASH' | 'GPAY',
+    options?: { amount?: number; note?: string }
+  ): Promise<boolean> {
     setError('');
     setSuccessMsg('');
+    const isPartial = options?.amount !== undefined;
+    if (isPartial) {
+      const amt = Number(options.amount);
+      if (!Number.isFinite(amt) || amt <= 0) {
+        setError('Enter a valid payout amount greater than ₹0.');
+        return false;
+      }
+      if (amt > round2(farmer.bana_credit + 0.01)) {
+        setError(
+          `Payout amount cannot exceed ${farmer.name}'s available bana_credit (${formatCurrency(farmer.bana_credit)}).`
+        );
+        return false;
+      }
+    }
+
     setBusyAction(true);
     try {
       const res = await apiFetch<{ customer: Customer; settlement: BananaSettlement }>(
@@ -542,7 +570,9 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
           method: 'POST',
           body: JSON.stringify({
             payment_method: method,
-            settle_full: true,
+            settle_full: !isPartial,
+            amount: isPartial ? round2(Number(options?.amount)) : undefined,
+            note: options?.note?.trim() || undefined,
           }),
         }
       );
@@ -552,11 +582,16 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
       pushToast({
         tone: 'success',
         title: `Farmer Payout (${method})`,
-        message: `${formatCurrency(res.settlement.amount)} paid to ${farmer.name}`,
+        message: `${formatCurrency(res.settlement.amount)} paid • Remaining Cr: ${formatCurrency(res.customer.bana_credit)}`,
       });
+      setShowQuickPartialPayout(false);
+      setQuickPayoutAmt('');
+      setQuickPayoutNote('');
       await loadAll();
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to record payout');
+      return false;
     } finally {
       setBusyAction(false);
     }
@@ -697,7 +732,9 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
           onConvertCreditToDebt={(farmer, amount) =>
             handleConvertBanaCreditToDebt(farmer, amount !== undefined, amount)
           }
-          onPayoutCredit={(farmer, method) => handlePayoutBanaCredit(farmer, method)}
+          onPayoutCredit={(farmer, method, options) =>
+            handlePayoutBanaCredit(farmer, method, options)
+          }
           busyAction={busyAction}
         />
       )}
@@ -1226,58 +1263,146 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
         {/* Right: Quick Selected-Farmer Conversion + Recent Receipts & Settlements Log */}
         <div className="xl:col-span-7 space-y-4">
           {selectedFarmer && selectedFarmer.bana_credit > 0 && (
-            <GlassCard className="p-4 flex flex-wrap items-center justify-between gap-3 border border-[var(--status-success-border)] bg-[var(--status-success-bg)]">
-              <div>
-                <div className="text-xs font-bold text-[var(--text-primary)]">
-                  {selectedFarmer.name} has{' '}
-                  <span className="text-[var(--accent-emerald)] tabular-nums">
-                    {formatCurrency(selectedFarmer.bana_credit)} bana_credit
-                  </span>
-                  {selectedFarmer.balance_due > 0 && (
-                    <span className="text-[var(--status-warn-text)] ml-1 tabular-nums">
-                      &amp; {formatCurrency(selectedFarmer.balance_due)} Item Debt
+            <GlassCard className="p-4 space-y-3 border border-[var(--status-success-border)] bg-[var(--status-success-bg)]">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold text-[var(--text-primary)]">
+                    {selectedFarmer.name} has{' '}
+                    <span className="text-[var(--accent-emerald)] tabular-nums">
+                      {formatCurrency(selectedFarmer.bana_credit)} bana_credit
                     </span>
-                  )}
+                    {selectedFarmer.balance_due > 0 && (
+                      <span className="text-[var(--status-warn-text)] ml-1 tabular-nums">
+                        &amp; {formatCurrency(selectedFarmer.balance_due)} Item Debt
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                    Convert credit to debt or pay Cash / GPay fully or partially without leaving this page.
+                  </p>
                 </div>
-                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                  Quickly convert bana_credit into item debt or pay out Cash/GPay without leaving this page.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {selectedFarmer.balance_due > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedFarmer.balance_due > 0 && (
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => handleConvertBanaCreditToDebt(selectedFarmer, false)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-700 hover:brightness-110 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <ArrowRightLeft className="w-3.5 h-3.5" />
+                      Convert{' '}
+                      {formatCurrency(
+                        Math.min(selectedFarmer.bana_credit, selectedFarmer.balance_due)
+                      )}{' '}
+                      to Debt
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={busyAction}
-                    onClick={() => handleConvertBanaCreditToDebt(selectedFarmer, false)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-700 hover:brightness-110 text-white text-xs font-semibold cursor-pointer"
+                    onClick={() => handlePayoutBanaCredit(selectedFarmer, 'CASH')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 text-white text-xs font-semibold cursor-pointer"
                   >
-                    <ArrowRightLeft className="w-3.5 h-3.5" />
-                    Convert{' '}
-                    {formatCurrency(
-                      Math.min(selectedFarmer.bana_credit, selectedFarmer.balance_due)
-                    )}{' '}
-                    to Debt
+                    <Banknote className="w-3.5 h-3.5" />
+                    Pay Full Cash
                   </button>
-                )}
-                <button
-                  type="button"
-                  disabled={busyAction}
-                  onClick={() => handlePayoutBanaCredit(selectedFarmer, 'CASH')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 text-white text-xs font-semibold cursor-pointer"
-                >
-                  <Banknote className="w-3.5 h-3.5" />
-                  Pay Cash
-                </button>
-                <button
-                  type="button"
-                  disabled={busyAction}
-                  onClick={() => handlePayoutBanaCredit(selectedFarmer, 'GPAY')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-700 hover:brightness-110 text-white text-xs font-semibold cursor-pointer"
-                >
-                  <Smartphone className="w-3.5 h-3.5" />
-                  Pay GPay
-                </button>
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => handlePayoutBanaCredit(selectedFarmer, 'GPAY')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-700 hover:brightness-110 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    Pay Full GPay
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickPayoutAmt(String(selectedFarmer.bana_credit));
+                      setShowQuickPartialPayout((v) => !v);
+                    }}
+                    className="text-xs font-medium text-[var(--accent-emerald)] underline cursor-pointer ml-1"
+                  >
+                    {showQuickPartialPayout ? 'Hide partial' : 'Partial payout?'}
+                  </button>
+                </div>
               </div>
+
+              {showQuickPartialPayout && (
+                <div className="pt-2.5 border-t border-[var(--status-success-border)] space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="number"
+                      min="1"
+                      max={selectedFarmer.bana_credit}
+                      step="any"
+                      value={quickPayoutAmt}
+                      onChange={(e) => setQuickPayoutAmt(e.target.value)}
+                      placeholder={`Amount (max ₹${selectedFarmer.bana_credit})`}
+                      className="glass-input w-40 px-3 py-1.5 rounded-xl text-xs font-semibold tabular-nums"
+                    />
+                    <input
+                      type="text"
+                      value={quickPayoutNote}
+                      onChange={(e) => setQuickPayoutNote(e.target.value)}
+                      placeholder="Optional note (e.g. GPay ref #)"
+                      className="glass-input flex-1 min-w-[160px] px-3 py-1.5 rounded-xl text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        busyAction ||
+                        !Number.isFinite(Number(quickPayoutAmt)) ||
+                        Number(quickPayoutAmt) <= 0 ||
+                        Number(quickPayoutAmt) > round2(selectedFarmer.bana_credit + 0.01)
+                      }
+                      onClick={() =>
+                        handlePayoutBanaCredit(selectedFarmer, 'CASH', {
+                          amount: Number(quickPayoutAmt),
+                          note: quickPayoutNote,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Banknote className="w-3.5 h-3.5" />
+                      Pay Cash
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        busyAction ||
+                        !Number.isFinite(Number(quickPayoutAmt)) ||
+                        Number(quickPayoutAmt) <= 0 ||
+                        Number(quickPayoutAmt) > round2(selectedFarmer.bana_credit + 0.01)
+                      }
+                      onClick={() =>
+                        handlePayoutBanaCredit(selectedFarmer, 'GPAY', {
+                          amount: Number(quickPayoutAmt),
+                          note: quickPayoutNote,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-sky-700 hover:brightness-110 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Smartphone className="w-3.5 h-3.5" />
+                      Pay GPay
+                    </button>
+                  </div>
+                  <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                    {Number(quickPayoutAmt) > 0 && Number(quickPayoutAmt) <= selectedFarmer.bana_credit ? (
+                      <>
+                        Remaining <code className="font-mono">bana_credit</code> after payout:{' '}
+                        <strong className="text-[var(--accent-emerald)]">
+                          {formatCurrency(Math.max(0, round2(selectedFarmer.bana_credit - Number(quickPayoutAmt))))}
+                        </strong>
+                      </>
+                    ) : (
+                      <span className="text-[var(--status-warn-text)]">
+                        Enter an amount between ₹1 and {formatCurrency(selectedFarmer.bana_credit)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </GlassCard>
           )}
 

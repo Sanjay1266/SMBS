@@ -87,6 +87,9 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
   const [settling, setSettling] = useState(false);
   const [customConvertAmt, setCustomConvertAmt] = useState('');
   const [showCustomConvert, setShowCustomConvert] = useState(false);
+  const [showCustomBanaPayout, setShowCustomBanaPayout] = useState(false);
+  const [customBanaPayoutAmt, setCustomBanaPayoutAmt] = useState('');
+  const [banaPayNote, setBanaPayNote] = useState('');
 
   const [invoiceSale, setInvoiceSale] = useState<Sale | null>(null);
 
@@ -139,6 +142,13 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
   }, [initialCustomerId]);
 
   useEffect(() => {
+    setShowCustomPay(false);
+    setCustomAmount('');
+    setShowCustomConvert(false);
+    setCustomConvertAmt('');
+    setShowCustomBanaPayout(false);
+    setCustomBanaPayoutAmt('');
+    setBanaPayNote('');
     if (selectedId) {
       loadDetail(selectedId);
     } else {
@@ -360,10 +370,17 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
     }
   }
 
-  async function handleBananaPayout(method: 'CASH' | 'GPAY') {
+  async function handleBananaPayout(method: 'CASH' | 'GPAY', settleFull: boolean) {
     if (!detail) return;
     setError('');
     setSuccessMsg('');
+    if (!settleFull) {
+      const amt = Number(customBanaPayoutAmt);
+      if (!Number.isFinite(amt) || amt <= 0 || amt > detail.customer.bana_credit + 0.01) {
+        setError(`Enter a valid partial payout between ₹1 and ${formatCurrency(detail.customer.bana_credit)}.`);
+        return;
+      }
+    }
     setSettling(true);
     try {
       const res = await apiFetch<{ customer: Customer; settlement: BananaSettlement }>(
@@ -372,19 +389,23 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
           method: 'POST',
           body: JSON.stringify({
             payment_method: method,
-            settle_full: true,
-            note: payNote,
+            settle_full: settleFull,
+            amount: settleFull ? undefined : Number(customBanaPayoutAmt),
+            note: banaPayNote || payNote,
           }),
         }
       );
       setPayNote('');
+      setBanaPayNote('');
+      setCustomBanaPayoutAmt('');
+      setShowCustomBanaPayout(false);
       setSuccessMsg(
-        `Paid ${formatCurrency(res.settlement.amount)} (${method}) to ${detail.customer.name} from bana_credit.`
+        `Paid ${formatCurrency(res.settlement.amount)} (${method}) to ${detail.customer.name}. Remaining bana_credit: ${formatCurrency(res.customer.bana_credit)}.`
       );
       pushToast({
         tone: 'success',
         title: `Banana Payout Recorded (${method})`,
-        message: `${formatCurrency(res.settlement.amount)} paid to ${detail.customer.name}`,
+        message: `${formatCurrency(res.settlement.amount)} paid • Remaining Cr: ${formatCurrency(res.customer.bana_credit)}`,
       });
       await loadCustomers();
       await loadDetail(detail.customer.id);
@@ -792,25 +813,114 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
                       </div>
                     )}
 
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        disabled={settling}
-                        onClick={() => handleBananaPayout('CASH')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-                      >
-                        <Banknote className="w-3.5 h-3.5" />
-                        Pay Full {formatCurrency(detail.customer.bana_credit)} (Cash)
-                      </button>
-                      <button
-                        type="button"
-                        disabled={settling}
-                        onClick={() => handleBananaPayout('GPAY')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-700 hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-                      >
-                        <Smartphone className="w-3.5 h-3.5" />
-                        Pay Full (GPay)
-                      </button>
+                    <div className="space-y-2.5 pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[var(--text-primary)]">
+                          Cash / GPay Payout
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!showCustomBanaPayout) {
+                              setCustomBanaPayoutAmt(String(detail.customer.bana_credit));
+                            }
+                            setShowCustomBanaPayout((v) => !v);
+                          }}
+                          className="text-xs font-medium text-[var(--accent-emerald)] underline cursor-pointer"
+                        >
+                          {showCustomBanaPayout ? 'Hide partial option' : 'Need partial payout?'}
+                        </button>
+                      </div>
+
+                      {!showCustomBanaPayout ? (
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={settling}
+                            onClick={() => handleBananaPayout('CASH', true)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            <Banknote className="w-3.5 h-3.5" />
+                            Pay Full {formatCurrency(detail.customer.bana_credit)} (Cash)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={settling}
+                            onClick={() => handleBananaPayout('GPAY', true)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-700 hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            <Smartphone className="w-3.5 h-3.5" />
+                            Pay Full (GPay)
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <input
+                            type="text"
+                            value={banaPayNote}
+                            onChange={(e) => setBanaPayNote(e.target.value)}
+                            placeholder="Optional payout note (e.g. GPay ref #)"
+                            className="glass-input w-full px-3 py-1.5 rounded-xl text-xs"
+                          />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="number"
+                              min="1"
+                              max={detail.customer.bana_credit}
+                              step="any"
+                              value={customBanaPayoutAmt}
+                              onChange={(e) => setCustomBanaPayoutAmt(e.target.value)}
+                              placeholder={`Amount (max ${detail.customer.bana_credit})`}
+                              className="glass-input flex-1 min-w-[140px] px-3 py-2 rounded-xl text-sm tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              disabled={
+                                settling ||
+                                !Number.isFinite(Number(customBanaPayoutAmt)) ||
+                                Number(customBanaPayoutAmt) <= 0 ||
+                                Number(customBanaPayoutAmt) > detail.customer.bana_credit + 0.01
+                              }
+                              onClick={() => handleBananaPayout('CASH', false)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              <Banknote className="w-3.5 h-3.5" />
+                              Pay Cash
+                            </button>
+                            <button
+                              type="button"
+                              disabled={
+                                settling ||
+                                !Number.isFinite(Number(customBanaPayoutAmt)) ||
+                                Number(customBanaPayoutAmt) <= 0 ||
+                                Number(customBanaPayoutAmt) > detail.customer.bana_credit + 0.01
+                              }
+                              onClick={() => handleBananaPayout('GPAY', false)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-700 hover:brightness-110 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              <Smartphone className="w-3.5 h-3.5" />
+                              Pay GPay
+                            </button>
+                          </div>
+                          {Number(customBanaPayoutAmt) > 0 &&
+                            Number(customBanaPayoutAmt) <= detail.customer.bana_credit + 0.01 && (
+                              <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                                Remaining bana_credit:{' '}
+                                <strong className="text-[var(--accent-emerald)]">
+                                  {formatCurrency(
+                                    Math.max(
+                                      0,
+                                      Math.round(
+                                        (detail.customer.bana_credit - Number(customBanaPayoutAmt)) *
+                                          100
+                                      ) / 100
+                                    )
+                                  )}
+                                </strong>
+                              </div>
+                            )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}

@@ -623,6 +623,41 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     assert.equal(editedMultiBill.data.intake.total_amount, 1350);
     assert.equal(editedMultiBill.data.customer.bana_credit, 2350);
 
+    // Partial Cash & partial GPay payout of farmer's bana_credit
+    const overPayout = await api(`/api/banana/farmers/${customer.id}/payout`, {
+      method: 'POST',
+      body: JSON.stringify({ payment_method: 'GPAY', settle_full: false, amount: 3000 }),
+    });
+    assert.equal(overPayout.status, 400);
+
+    const partialCashPayout = await api(`/api/banana/farmers/${customer.id}/payout`, {
+      method: 'POST',
+      body: JSON.stringify({
+        payment_method: 'CASH',
+        settle_full: false,
+        amount: 500,
+        note: 'Partial cash advance',
+      }),
+    });
+    assert.equal(partialCashPayout.status, 200);
+    assert.equal(partialCashPayout.data.settlement.settlement_type, 'CASH_PAYOUT');
+    assert.equal(partialCashPayout.data.settlement.amount, 500);
+    assert.equal(partialCashPayout.data.customer.bana_credit, 1850);
+
+    const partialGpayPayout = await api(`/api/banana/farmers/${customer.id}/payout`, {
+      method: 'POST',
+      body: JSON.stringify({
+        payment_method: 'GPAY',
+        settle_full: false,
+        amount: 350,
+        note: 'Partial GPay transfer',
+      }),
+    });
+    assert.equal(partialGpayPayout.status, 200);
+    assert.equal(partialGpayPayout.data.settlement.settlement_type, 'GPAY_PAYOUT');
+    assert.equal(partialGpayPayout.data.settlement.amount, 350);
+    assert.equal(partialGpayPayout.data.customer.bana_credit, 1500);
+
     // 9. Verify product image_url update and DB-backed search suggestions
     const imgUpdate = await api(`/api/products/${product.id}`, {
       method: 'PUT',

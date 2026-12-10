@@ -35,7 +35,11 @@ interface BananaFarmersTabProps {
   onEditBill: (intake: BananaIntake) => void;
   onFarmerAddedOrUpdated: () => void;
   onConvertCreditToDebt: (farmer: Customer, amount?: number) => Promise<void>;
-  onPayoutCredit: (farmer: Customer, method: 'CASH' | 'GPAY') => Promise<void>;
+  onPayoutCredit: (
+    farmer: Customer,
+    method: 'CASH' | 'GPAY',
+    options?: { amount?: number; note?: string }
+  ) => Promise<boolean>;
   busyAction: boolean;
 }
 
@@ -71,6 +75,9 @@ export function BananaFarmersTab({
 
   const [showPartialConvert, setShowPartialConvert] = useState(false);
   const [partialConvertAmt, setPartialConvertAmt] = useState('');
+  const [showPartialPayout, setShowPartialPayout] = useState(false);
+  const [partialPayoutAmt, setPartialPayoutAmt] = useState('');
+  const [payoutNote, setPayoutNote] = useState('');
 
   const phoneCheck = useMemo(() => validatePhoneNumber(phone), [phone]);
 
@@ -503,6 +510,9 @@ export function BananaFarmersTab({
                     type="button"
                     onClick={() => {
                       setShowPartialConvert(false);
+                      setShowPartialPayout(false);
+                      setPartialPayoutAmt('');
+                      setPayoutNote('');
                       setSelectedFarmerId(f.id);
                     }}
                     className={`w-full p-4 text-left transition cursor-pointer ${
@@ -612,97 +622,257 @@ export function BananaFarmersTab({
 
                 {/* Quick Conversion / Payout Controls */}
                 {farmerDetail.farmer.bana_credit > 0 && (
-                  <div className="bg-[var(--status-success-bg)] border border-[var(--status-success-border)] rounded-xl p-3.5 space-y-2.5">
+                  <div className="bg-[var(--status-success-bg)] border border-[var(--status-success-border)] rounded-xl p-4 space-y-3">
                     {farmerDetail.farmer.balance_due > 0 && (
+                      <div className="space-y-2 pb-3 border-b border-[var(--status-success-border)]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={async () => {
+                                await onConvertCreditToDebt(farmerDetail.farmer);
+                                await Promise.all([
+                                  loadDirectory(),
+                                  loadFarmerBills(farmerDetail.farmer.id),
+                                ]);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-700 hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              <ArrowRightLeft className="w-3.5 h-3.5" />
+                              Convert{' '}
+                              {formatCurrency(
+                                Math.min(
+                                  farmerDetail.farmer.bana_credit,
+                                  farmerDetail.farmer.balance_due
+                                )
+                              )}{' '}
+                              bana_credit → Item Debt
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPartialConvertAmt(
+                                  String(
+                                    Math.min(
+                                      farmerDetail.farmer.bana_credit,
+                                      farmerDetail.farmer.balance_due
+                                    )
+                                  )
+                                );
+                                setShowPartialConvert((v) => !v);
+                              }}
+                              className="text-xs font-medium text-[var(--status-info-text)] underline cursor-pointer"
+                            >
+                              {showPartialConvert ? 'Cancel partial' : 'Custom amount?'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {showPartialConvert && (
+                          <div className="flex items-center gap-2 bg-[var(--status-info-bg)] p-2 rounded-xl border border-[var(--status-info-border)]">
+                            <input
+                              type="number"
+                              min="1"
+                              max={Math.min(
+                                farmerDetail.farmer.bana_credit,
+                                farmerDetail.farmer.balance_due
+                              )}
+                              step="any"
+                              value={partialConvertAmt}
+                              onChange={(e) => setPartialConvertAmt(e.target.value)}
+                              className="glass-input flex-1 px-2.5 py-1.5 rounded-lg text-xs tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={async () => {
+                                await onConvertCreditToDebt(
+                                  farmerDetail.farmer,
+                                  Number(partialConvertAmt || 0)
+                                );
+                                setShowPartialConvert(false);
+                                await Promise.all([
+                                  loadDirectory(),
+                                  loadFarmerBills(farmerDetail.farmer.id),
+                                ]);
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-cyan-700 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              Apply Conversion
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Full or Partial Cash / GPay Payout for this Farmer */}
+                    <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-[var(--text-primary)]">
+                          Settle Cash / GPay Payout from <code className="font-mono">bana_credit</code>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!showPartialPayout) {
+                              setPartialPayoutAmt(String(farmerDetail.farmer.bana_credit));
+                            }
+                            setShowPartialPayout((v) => !v);
+                          }}
+                          className="text-xs font-medium text-[var(--accent-emerald)] underline cursor-pointer"
+                        >
+                          {showPartialPayout ? 'Switch to Full Payout' : 'Settle Partial Amount?'}
+                        </button>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={payoutNote}
+                        onChange={(e) => setPayoutNote(e.target.value)}
+                        placeholder="Optional payout note (e.g. partial advance / GPay ref #)"
+                        className="glass-input w-full px-3 py-1.5 rounded-xl text-xs"
+                      />
+
+                      {!showPartialPayout ? (
+                        <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
                             disabled={busyAction}
-                            onClick={() => onConvertCreditToDebt(farmerDetail.farmer)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-700 hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                            onClick={async () => {
+                              const ok = await onPayoutCredit(farmerDetail.farmer, 'CASH', {
+                                note: payoutNote,
+                              });
+                              if (ok) {
+                                setPayoutNote('');
+                                await Promise.all([
+                                  loadDirectory(),
+                                  loadFarmerBills(farmerDetail.farmer.id),
+                                ]);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                           >
-                            <ArrowRightLeft className="w-3.5 h-3.5" />
-                            Convert{' '}
-                            {formatCurrency(
-                              Math.min(
-                                farmerDetail.farmer.bana_credit,
-                                farmerDetail.farmer.balance_due
-                              )
-                            )}{' '}
-                            bana_credit → Item Debt
+                            <Banknote className="w-3.5 h-3.5" />
+                            Pay Full {formatCurrency(farmerDetail.farmer.bana_credit)} (Cash)
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setPartialConvertAmt(
-                                String(
-                                  Math.min(
-                                    farmerDetail.farmer.bana_credit,
-                                    farmerDetail.farmer.balance_due
-                                  )
-                                )
-                              );
-                              setShowPartialConvert((v) => !v);
+                            disabled={busyAction}
+                            onClick={async () => {
+                              const ok = await onPayoutCredit(farmerDetail.farmer, 'GPAY', {
+                                note: payoutNote,
+                              });
+                              if (ok) {
+                                setPayoutNote('');
+                                await Promise.all([
+                                  loadDirectory(),
+                                  loadFarmerBills(farmerDetail.farmer.id),
+                                ]);
+                              }
                             }}
-                            className="text-xs font-medium text-[var(--status-info-text)] underline cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-700 hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                           >
-                            {showPartialConvert ? 'Cancel partial' : 'Custom amount?'}
+                            <Smartphone className="w-3.5 h-3.5" />
+                            Pay Full {formatCurrency(farmerDetail.farmer.bana_credit)} (GPay)
                           </button>
                         </div>
-                      </div>
-                    )}
-
-                    {showPartialConvert && (
-                      <div className="flex items-center gap-2 bg-[var(--status-info-bg)] p-2 rounded-xl border border-[var(--status-info-border)]">
-                        <input
-                          type="number"
-                          min="1"
-                          max={Math.min(
-                            farmerDetail.farmer.bana_credit,
-                            farmerDetail.farmer.balance_due
-                          )}
-                          step="any"
-                          value={partialConvertAmt}
-                          onChange={(e) => setPartialConvertAmt(e.target.value)}
-                          className="glass-input flex-1 px-2.5 py-1.5 rounded-lg text-xs tabular-nums"
-                        />
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={async () => {
-                            await onConvertCreditToDebt(
-                              farmerDetail.farmer,
-                              Number(partialConvertAmt || 0)
-                            );
-                            setShowPartialConvert(false);
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-cyan-700 text-white text-xs font-semibold cursor-pointer"
-                        >
-                          Apply Conversion
-                        </button>
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        disabled={busyAction}
-                        onClick={() => onPayoutCredit(farmerDetail.farmer, 'CASH')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-                      >
-                        <Banknote className="w-3.5 h-3.5" />
-                        Pay {formatCurrency(farmerDetail.farmer.bana_credit)} Cash
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyAction}
-                        onClick={() => onPayoutCredit(farmerDetail.farmer, 'GPAY')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-700 hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-                      >
-                        <Smartphone className="w-3.5 h-3.5" />
-                        Pay GPay
-                      </button>
+                      ) : (
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="number"
+                              min="1"
+                              max={farmerDetail.farmer.bana_credit}
+                              step="any"
+                              value={partialPayoutAmt}
+                              onChange={(e) => setPartialPayoutAmt(e.target.value)}
+                              placeholder={`Partial amount (max ₹${farmerDetail.farmer.bana_credit})`}
+                              className="glass-input flex-1 min-w-[150px] px-3 py-2 rounded-xl text-sm font-semibold tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              disabled={
+                                busyAction ||
+                                !Number.isFinite(Number(partialPayoutAmt)) ||
+                                Number(partialPayoutAmt) <= 0 ||
+                                Number(partialPayoutAmt) > farmerDetail.farmer.bana_credit + 0.01
+                              }
+                              onClick={async () => {
+                                const ok = await onPayoutCredit(farmerDetail.farmer, 'CASH', {
+                                  amount: Number(partialPayoutAmt),
+                                  note: payoutNote,
+                                });
+                                if (ok) {
+                                  setShowPartialPayout(false);
+                                  setPartialPayoutAmt('');
+                                  setPayoutNote('');
+                                  await Promise.all([
+                                    loadDirectory(),
+                                    loadFarmerBills(farmerDetail.farmer.id),
+                                  ]);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              <Banknote className="w-3.5 h-3.5" />
+                              Pay Cash
+                            </button>
+                            <button
+                              type="button"
+                              disabled={
+                                busyAction ||
+                                !Number.isFinite(Number(partialPayoutAmt)) ||
+                                Number(partialPayoutAmt) <= 0 ||
+                                Number(partialPayoutAmt) > farmerDetail.farmer.bana_credit + 0.01
+                              }
+                              onClick={async () => {
+                                const ok = await onPayoutCredit(farmerDetail.farmer, 'GPAY', {
+                                  amount: Number(partialPayoutAmt),
+                                  note: payoutNote,
+                                });
+                                if (ok) {
+                                  setShowPartialPayout(false);
+                                  setPartialPayoutAmt('');
+                                  setPayoutNote('');
+                                  await Promise.all([
+                                    loadDirectory(),
+                                    loadFarmerBills(farmerDetail.farmer.id),
+                                  ]);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-700 hover:brightness-110 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              <Smartphone className="w-3.5 h-3.5" />
+                              Pay GPay
+                            </button>
+                          </div>
+                          <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                            {Number(partialPayoutAmt) > 0 &&
+                            Number(partialPayoutAmt) <= farmerDetail.farmer.bana_credit + 0.01 ? (
+                              <>
+                                Remaining <code className="font-mono">bana_credit</code> after payout:{' '}
+                                <strong className="text-[var(--accent-emerald)]">
+                                  {formatCurrency(
+                                    Math.max(
+                                      0,
+                                      Math.round(
+                                        (farmerDetail.farmer.bana_credit - Number(partialPayoutAmt)) *
+                                          100
+                                      ) / 100
+                                    )
+                                  )}
+                                </strong>
+                              </>
+                            ) : (
+                              <span className="text-[var(--status-warn-text)]">
+                                Enter an amount from ₹1 up to{' '}
+                                {formatCurrency(farmerDetail.farmer.bana_credit)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
