@@ -208,6 +208,7 @@ function createSqliteAdapter(dbPathOverride) {
     CREATE TABLE IF NOT EXISTS banana_intakes (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       receipt_no TEXT NOT NULL UNIQUE,
+      bill_date TEXT NOT NULL DEFAULT '',
       customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
       variety TEXT NOT NULL DEFAULT 'Banana',
       bunches INTEGER NOT NULL DEFAULT 0 CHECK (bunches >= 0),
@@ -237,6 +238,7 @@ function createSqliteAdapter(dbPathOverride) {
     );
 
     CREATE INDEX IF NOT EXISTS idx_banana_intakes_customer ON banana_intakes(customer_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_banana_intakes_bill_date ON banana_intakes(bill_date DESC);
     CREATE INDEX IF NOT EXISTS idx_banana_intakes_created_at ON banana_intakes(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_banana_settlements_customer ON banana_settlements(customer_id, created_at DESC);
   `);
@@ -255,6 +257,10 @@ function createSqliteAdapter(dbPathOverride) {
   }
   if (!customerCols.some((c) => c.name === 'bana_credit')) {
     sqliteDb.exec('ALTER TABLE customers ADD COLUMN bana_credit REAL NOT NULL DEFAULT 0;');
+  }
+  const bananaCols = sqliteDb.prepare('PRAGMA table_info(banana_intakes)').all();
+  if (!bananaCols.some((c) => c.name === 'bill_date')) {
+    sqliteDb.exec("ALTER TABLE banana_intakes ADD COLUMN bill_date TEXT NOT NULL DEFAULT '';");
   }
   sqliteDb.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_aadhaar_unique

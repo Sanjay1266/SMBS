@@ -15,6 +15,7 @@ function normalizeIntake(row) {
   return {
     ...row,
     id: Number(row.id),
+    bill_date: row.bill_date || String(row.created_at || '').slice(0, 10),
     customer_id: Number(row.customer_id),
     bunches: Number(row.bunches || 0),
     gross_weight_kg: Number(row.gross_weight_kg || 0),
@@ -41,6 +42,7 @@ function normalizeSettlement(row) {
   return {
     ...row,
     id: Number(row.id),
+    bill_date: row.bill_date || String(row.created_at || '').slice(0, 10),
     customer_id: Number(row.customer_id),
     sale_id: row.sale_id !== null && row.sale_id !== undefined ? Number(row.sale_id) : null,
     amount: Number(row.amount || 0),
@@ -61,11 +63,18 @@ function normalizeFarmer(c) {
   };
 }
 
-async function generateReceiptNo(db) {
+function todayIsoLocal() {
   const now = new Date();
-  const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
-    now.getDate()
-  ).padStart(2, '0')}`;
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+async function generateReceiptNo(db, billDateStr) {
+  const cleanDate =
+    billDateStr && /^\d{4}-\d{2}-\d{2}$/.test(billDateStr) ? billDateStr : todayIsoLocal();
+  const datePart = cleanDate.replace(/-/g, '');
   const row = await db.get(
     'SELECT COUNT(*) AS count FROM banana_intakes WHERE receipt_no LIKE ?',
     `BAN-${datePart}-%`
@@ -75,16 +84,33 @@ async function generateReceiptNo(db) {
   return `BAN-${datePart}-${seq}-${randomSuffix}`;
 }
 
+function defaultReportRange() {
+  const now = new Date();
+  const to = todayIsoLocal();
+  const fromDate = new Date(now.getTime() - 29 * 86400 * 1000);
+  const y = fromDate.getFullYear();
+  const m = String(fromDate.getMonth() + 1).padStart(2, '0');
+  const d = String(fromDate.getDate()).padStart(2, '0');
+  return { from: `${y}-${m}-${d}`, to };
+}
+
 function createBananaRouter(db) {
   const router = express.Router();
   const isPg = db.dialect === 'postgres';
   const likeOp = isPg ? 'ILIKE' : 'LIKE';
+  const billDayExpr = isPg
+    ? "COALESCE(NULLIF(bi.bill_date, ''), ((bi.created_at AT TIME ZONE 'Asia/Kolkata')::date)::text)"
+    : "COALESCE(NULLIF(bi.bill_date, ''), date(bi.created_at, 'localtime'))";
+  const settleDayExpr = isPg
+    ? "((bs.created_at AT TIME ZONE 'Asia/Kolkata')::date)::text"
+    : "date(bs.created_at, 'localtime')";
   const todayFilter = isPg
-    ? "(created_at AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date"
-    : "date(created_at, 'localtime') = date('now', 'localtime')";
+    ? "COALESCE(NULLIF(bill_date, ''), ((created_at AT TIME ZONE 'Asia/Kolkata')::date)::text) = (NOW() AT TIME ZONE 'Asia/Kolkata')::date::text"
+    : "COALESCE(NULLIF(bill_date, ''), date(created_at, 'localtime')) = date('now', 'localtime')";
   const orderName = isPg ? 'LOWER(name) ASC' : 'name COLLATE NOCASE ASC';
+  const orderCName = isPg ? 'LOWER(c.name) ASC' : 'c.name COLLATE NOCASE ASC';
 
-  router.get('/banana/summary', async (_req, res) => {
+  router.get('/banana/summary', async (req, res) => {
     const todayIntake = await db.get(`
       SELECT
         COUNT(*) AS intake_count,
@@ -132,7 +158,10 @@ function createBananaRouter(db) {
        LIMIT 50`
     );
 
+    const nextReceiptNo = await generateReceiptNo(db, req.query?.date);
+
     return res.json({
+      next_receipt_no: nextReceiptNo,
       today: {
         intake_count: Number(todayIntake.intake_count),
         total_net_kg: round2(todayIntake.total_net_kg),
@@ -156,6 +185,261 @@ function createBananaRouter(db) {
         total_item_debt_due: round2(farmerAgg.total_item_debt_due),
       },
       activeFarmers: activeFarmers.map(normalizeFarmer),
+    });
+  });
+
+  // All farmers with separate banana bill counts, weight supplied, bana_credit, & item debt
+  router.get('/banana/farmers', async (req, res) => {
+    const search = normalizeText(req.query.search || '');
+    const clauses = [];
+    const params = [];
+
+    if (search) {
+      clauses.push(
+        `(c.name ${likeOp} ? OR c.phone ${likeOp} ? OR COALESCE(c.farmer_id, '') ${likeOp} ? OR COALESCE(c.aadhaar_number, '') ${likeOp} ? OR c.address ${likeOp} ?)`
+      );
+      const like = `%${search}%`;
+      params.push(like, like, like, like, like);
+    }
+
+    const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = await db.all(
+      `SELECT
+         c.*,
+         COUNT(bi.id) AS banana_bill_count,
+         COALESCE(SUM(bi.net_weight_kg), 0) AS banana_total_kg,
+         COALESCE(SUM(bi.total_amount), 0) AS banana_total_amount,
+         MAX(COALESCE(NULLIF(bi.bill_date, ''), '')) AS last_banana_bill_date
+       FROM customers c
+       LEFT JOIN banana_intakes bi ON bi.customer_id = c.id
+       ${whereSql}
+       GROUP BY c.id
+       ORDER BY COUNT(bi.id) DESC, c.bana_credit DESC, c.balance_due DESC, ${orderCName}`,
+      ...params
+    );
+
+    const farmers = rows.map((r) => ({
+      ...normalizeFarmer(r),
+      banana_bill_count: Number(r.banana_bill_count || 0),
+      banana_total_kg: round2(r.banana_total_kg || 0),
+      banana_total_amount: round2(r.banana_total_amount || 0),
+      last_banana_bill_date: r.last_banana_bill_date || null,
+    }));
+
+    const totals = farmers.reduce(
+      (acc, f) => ({
+        total_farmers: acc.total_farmers + 1,
+        farmers_with_bills: acc.farmers_with_bills + (f.banana_bill_count > 0 ? 1 : 0),
+        total_banana_bills: acc.total_banana_bills + f.banana_bill_count,
+        total_banana_kg: round2(acc.total_banana_kg + f.banana_total_kg),
+        total_bana_credit: round2(acc.total_bana_credit + f.bana_credit),
+        total_item_debt_due: round2(acc.total_item_debt_due + f.balance_due),
+      }),
+      {
+        total_farmers: 0,
+        farmers_with_bills: 0,
+        total_banana_bills: 0,
+        total_banana_kg: 0,
+        total_bana_credit: 0,
+        total_item_debt_due: 0,
+      }
+    );
+
+    return res.json({ farmers, totals });
+  });
+
+  // Separate list of all banana bills + settlements for a single farmer
+  router.get('/banana/farmers/:id/bills', async (req, res) => {
+    const id = Number(req.params.id);
+    const farmer = await db.get('SELECT * FROM customers WHERE id = ?', id);
+    if (!farmer) return res.status(404).json({ error: 'Farmer not found.' });
+
+    const bills = await db.all(
+      `SELECT bi.*, c.name AS customer_name, c.phone AS customer_phone,
+              c.farmer_id AS customer_farmer_id, c.aadhaar_number AS customer_aadhaar_number,
+              c.address AS customer_address, c.balance_due AS customer_balance_due,
+              c.bana_credit AS customer_bana_credit
+       FROM banana_intakes bi
+       JOIN customers c ON c.id = bi.customer_id
+       WHERE bi.customer_id = ?
+       ORDER BY ${billDayExpr} DESC, bi.id DESC
+       LIMIT 200`,
+      id
+    );
+
+    const settlements = await db.all(
+      `SELECT bs.*, c.name AS customer_name, c.phone AS customer_phone, c.farmer_id AS customer_farmer_id
+       FROM banana_settlements bs
+       JOIN customers c ON c.id = bs.customer_id
+       WHERE bs.customer_id = ?
+       ORDER BY bs.created_at DESC, bs.id DESC
+       LIMIT 200`,
+      id
+    );
+
+    return res.json({
+      farmer: normalizeFarmer(farmer),
+      bills: bills.map(normalizeIntake),
+      settlements: settlements.map(normalizeSettlement),
+    });
+  });
+
+  // Dedicated Day-Wise Reports for Banana Procurement
+  router.get('/banana/reports/daily', async (req, res) => {
+    const defaults = defaultReportRange();
+    const allTime = req.query.all === '1' || req.query.all === 'true';
+    const from = String(req.query.from || defaults.from).trim();
+    const to = String(req.query.to || defaults.to).trim();
+
+    if (!allTime && (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to))) {
+      return res.status(400).json({ error: 'Dates must use YYYY-MM-DD format.' });
+    }
+
+    const intakeWhere = allTime ? '' : `WHERE ${billDayExpr} >= ? AND ${billDayExpr} <= ?`;
+    const settleWhere = allTime ? '' : `WHERE ${settleDayExpr} >= ? AND ${settleDayExpr} <= ?`;
+    const dateParams = allTime ? [] : [from, to];
+
+    const intakeRows = await db.all(
+      `SELECT
+         ${billDayExpr} AS day,
+         COUNT(*) AS bill_count,
+         COUNT(DISTINCT bi.customer_id) AS farmer_count,
+         COALESCE(SUM(bi.bunches), 0) AS total_bunches,
+         COALESCE(SUM(bi.net_weight_kg), 0) AS total_net_kg,
+         COALESCE(SUM(bi.total_amount), 0) AS total_amount,
+         COALESCE(SUM(bi.paid_now), 0) AS paid_now,
+         COALESCE(SUM(bi.offset_to_debt), 0) AS offset_to_debt,
+         COALESCE(SUM(bi.credited_amount), 0) AS credited_amount
+       FROM banana_intakes bi
+       ${intakeWhere}
+       GROUP BY ${billDayExpr}
+       ORDER BY day DESC`,
+      ...dateParams
+    );
+
+    const settleRows = await db.all(
+      `SELECT
+         ${settleDayExpr} AS day,
+         COUNT(*) AS settlement_count,
+         COALESCE(SUM(CASE WHEN bs.settlement_type = 'DEBT_OFFSET' THEN bs.amount ELSE 0 END), 0) AS debt_offset_amount,
+         COALESCE(SUM(CASE WHEN bs.settlement_type = 'CASH_PAYOUT' THEN bs.amount ELSE 0 END), 0) AS cash_payout,
+         COALESCE(SUM(CASE WHEN bs.settlement_type = 'GPAY_PAYOUT' THEN bs.amount ELSE 0 END), 0) AS gpay_payout
+       FROM banana_settlements bs
+       ${settleWhere}
+       GROUP BY ${settleDayExpr}`,
+      ...dateParams
+    );
+
+    const byDay = new Map();
+    function ensureDay(day) {
+      if (!byDay.has(day)) {
+        byDay.set(day, {
+          date: day,
+          bill_count: 0,
+          farmer_count: 0,
+          total_bunches: 0,
+          total_net_kg: 0,
+          total_amount: 0,
+          paid_now: 0,
+          offset_to_debt: 0,
+          credited_amount: 0,
+          settlement_count: 0,
+          cash_payout: 0,
+          gpay_payout: 0,
+          total_payout: 0,
+        });
+      }
+      return byDay.get(day);
+    }
+
+    for (const r of intakeRows) {
+      const entry = ensureDay(r.day);
+      entry.bill_count = Number(r.bill_count);
+      entry.farmer_count = Number(r.farmer_count);
+      entry.total_bunches = Number(r.total_bunches || 0);
+      entry.total_net_kg = round2(r.total_net_kg);
+      entry.total_amount = round2(r.total_amount);
+      entry.paid_now = round2(r.paid_now);
+      entry.offset_to_debt = round2(r.offset_to_debt);
+      entry.credited_amount = round2(r.credited_amount);
+    }
+
+    for (const r of settleRows) {
+      const entry = ensureDay(r.day);
+      entry.settlement_count = Number(r.settlement_count);
+      entry.cash_payout = round2(r.cash_payout);
+      entry.gpay_payout = round2(r.gpay_payout);
+      entry.total_payout = round2(Number(r.cash_payout) + Number(r.gpay_payout));
+    }
+
+    const days = Array.from(byDay.values()).sort((a, b) => b.date.localeCompare(a.date));
+    const summary = days.reduce(
+      (acc, d) => ({
+        days_with_activity: acc.days_with_activity + 1,
+        bill_count: acc.bill_count + d.bill_count,
+        total_bunches: acc.total_bunches + d.total_bunches,
+        total_net_kg: round2(acc.total_net_kg + d.total_net_kg),
+        total_amount: round2(acc.total_amount + d.total_amount),
+        paid_now: round2(acc.paid_now + d.paid_now),
+        offset_to_debt: round2(acc.offset_to_debt + d.offset_to_debt),
+        credited_amount: round2(acc.credited_amount + d.credited_amount),
+        cash_payout: round2(acc.cash_payout + d.cash_payout),
+        gpay_payout: round2(acc.gpay_payout + d.gpay_payout),
+        total_payout: round2(acc.total_payout + d.total_payout),
+      }),
+      {
+        days_with_activity: 0,
+        bill_count: 0,
+        total_bunches: 0,
+        total_net_kg: 0,
+        total_amount: 0,
+        paid_now: 0,
+        offset_to_debt: 0,
+        credited_amount: 0,
+        cash_payout: 0,
+        gpay_payout: 0,
+        total_payout: 0,
+      }
+    );
+
+    return res.json({
+      range: { from: allTime ? null : from, to: allTime ? null : to, all: allTime },
+      summary,
+      days,
+    });
+  });
+
+  router.get('/banana/reports/day/:date', async (req, res) => {
+    const dateStr = String(req.params.date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      return res.status(400).json({ error: 'Invalid date format. Expected YYYY-MM-DD.' });
+    }
+
+    const intakes = await db.all(
+      `SELECT bi.*, c.name AS customer_name, c.phone AS customer_phone,
+              c.farmer_id AS customer_farmer_id, c.aadhaar_number AS customer_aadhaar_number,
+              c.address AS customer_address, c.balance_due AS customer_balance_due,
+              c.bana_credit AS customer_bana_credit
+       FROM banana_intakes bi
+       JOIN customers c ON c.id = bi.customer_id
+       WHERE ${billDayExpr} = ?
+       ORDER BY bi.created_at DESC, bi.id DESC`,
+      dateStr
+    );
+
+    const settlements = await db.all(
+      `SELECT bs.*, c.name AS customer_name, c.phone AS customer_phone, c.farmer_id AS customer_farmer_id
+       FROM banana_settlements bs
+       JOIN customers c ON c.id = bs.customer_id
+       WHERE ${settleDayExpr} = ?
+       ORDER BY bs.created_at DESC, bs.id DESC`,
+      dateStr
+    );
+
+    return res.json({
+      date: dateStr,
+      intakes: intakes.map(normalizeIntake),
+      settlements: settlements.map(normalizeSettlement),
     });
   });
 
@@ -188,7 +472,7 @@ function createBananaRouter(db) {
        FROM banana_intakes bi
        JOIN customers c ON c.id = bi.customer_id
        ${whereSql}
-       ORDER BY bi.created_at DESC, bi.id DESC
+       ORDER BY ${billDayExpr} DESC, bi.created_at DESC, bi.id DESC
        LIMIT ?`,
       ...params,
       limit
@@ -283,6 +567,15 @@ function createBananaRouter(db) {
 
     const applyToDebtFlag = Boolean(body.apply_to_debt) || paymentMethod === 'DEBT_OFFSET';
     const notes = normalizeText(body.notes || '');
+    const rawBillDate = normalizeText(body.bill_date || '');
+    const billDate = rawBillDate || todayIsoLocal();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(billDate)) {
+      return res.status(400).json({ error: 'Bill date must be in YYYY-MM-DD format.' });
+    }
+    const customReceiptNo = normalizeText(body.receipt_no || '').toUpperCase();
+    if (customReceiptNo && customReceiptNo.length < 2) {
+      return res.status(400).json({ error: 'Bill number must be at least 2 characters.' });
+    }
 
     try {
       const created = await db.transaction(async (tx) => {
@@ -323,14 +616,26 @@ function createBananaRouter(db) {
         const offsetToDebt = applyToDebtFlag ? Math.min(currentDebt, unpaidRemainder) : 0;
         const creditedAmount = Math.max(0, round2(unpaidRemainder - offsetToDebt));
 
-        const receiptNo = await generateReceiptNo(tx);
+        const receiptNo = customReceiptNo || (await generateReceiptNo(tx, billDate));
+        if (customReceiptNo) {
+          const dupReceipt = await tx.get(
+            'SELECT id FROM banana_intakes WHERE LOWER(receipt_no) = LOWER(?)',
+            receiptNo
+          );
+          if (dupReceipt) {
+            const err = new Error(`Bill number ${receiptNo} already exists. Please use a unique bill number.`);
+            err.status = 409;
+            throw err;
+          }
+        }
         const intakeInfo = await tx.run(
           `INSERT INTO banana_intakes (
-            receipt_no, customer_id, variety, bunches, gross_weight_kg, deduction_kg, net_weight_kg,
+            receipt_no, bill_date, customer_id, variety, bunches, gross_weight_kg, deduction_kg, net_weight_kg,
             rate_per_kg, total_amount, payment_method, paid_now, offset_to_debt, credited_amount,
             notes, created_by
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           receiptNo,
+          billDate,
           customerId,
           variety,
           bunches,

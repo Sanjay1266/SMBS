@@ -518,6 +518,57 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     assert.equal(bananaSummary.status, 200);
     assert.equal(bananaSummary.data.today.total_net_kg, 70);
     assert.equal(bananaSummary.data.overall.total_bana_credit, 400);
+    assert.ok(bananaSummary.data.next_receipt_no.startsWith('BAN-'));
+
+    // Custom bill_date & custom receipt_no, plus duplicate rejection
+    const backdatedBanana = await api('/api/banana/intakes', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        bill_date: '2026-12-02',
+        receipt_no: 'BAN-CUSTOM-001',
+        variety: 'Nendran',
+        net_weight_kg: 15,
+        rate_per_kg: 40,
+        payment_method: 'BANA_CREDIT',
+      }),
+    });
+    assert.equal(backdatedBanana.status, 201);
+    assert.equal(backdatedBanana.data.intake.bill_date, '2026-12-02');
+    assert.equal(backdatedBanana.data.intake.receipt_no, 'BAN-CUSTOM-001');
+
+    const dupBananaBillNo = await api('/api/banana/intakes', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        bill_date: '2026-12-02',
+        receipt_no: 'ban-custom-001',
+        net_weight_kg: 10,
+        rate_per_kg: 40,
+        payment_method: 'BANA_CREDIT',
+      }),
+    });
+    assert.equal(dupBananaBillNo.status, 409);
+
+    const bananaFarmers = await api('/api/banana/farmers');
+    assert.equal(bananaFarmers.status, 200);
+    assert.ok(bananaFarmers.data.totals.total_farmers >= 1);
+    const maheshRow = bananaFarmers.data.farmers.find((f) => f.id === customer.id);
+    assert.ok(maheshRow);
+    assert.equal(maheshRow.banana_bill_count, 3);
+
+    const farmerBills = await api(`/api/banana/farmers/${customer.id}/bills`);
+    assert.equal(farmerBills.status, 200);
+    assert.equal(farmerBills.data.bills.length, 3);
+
+    const bananaReport = await api('/api/banana/reports/daily?all=1');
+    assert.equal(bananaReport.status, 200);
+    assert.ok(bananaReport.data.days.some((d) => d.date === '2026-12-02' && d.bill_count === 1));
+
+    const bananaDayDetail = await api('/api/banana/reports/day/2026-12-02');
+    assert.equal(bananaDayDetail.status, 200);
+    assert.equal(bananaDayDetail.data.intakes.length, 1);
+    assert.equal(bananaDayDetail.data.intakes[0].receipt_no, 'BAN-CUSTOM-001');
 
     // 9. Verify product image_url update and DB-backed search suggestions
     const imgUpdate = await api(`/api/products/${product.id}`, {

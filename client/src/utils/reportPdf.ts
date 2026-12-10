@@ -1,6 +1,8 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type {
+  BananaDailyReportResponse,
+  BananaDayDetailResponse,
   BananaIntake,
   DailyReportResponse,
   DayDetailResponse,
@@ -591,8 +593,8 @@ export function exportBananaReceiptPdf({
     doc,
     settings,
     rightTitle: 'BANANA WEIGHT RECEIPT',
-    rightLine1: `Receipt #: ${intake.receipt_no}`,
-    rightLine2: `Date: ${formatDateTime(intake.created_at)}`,
+    rightLine1: `Bill #: ${intake.receipt_no}`,
+    rightLine2: `Bill Date: ${intake.bill_date || formatDateTime(intake.created_at)}`,
     rightPill: `Mode: ${modeLabels[intake.payment_method] || intake.payment_method}`,
   });
 
@@ -720,4 +722,215 @@ export function exportBananaReceiptPdf({
 
   drawPageFooters(doc, shopName, `Banana Receipt ${intake.receipt_no}`);
   doc.save(`banana-receipt-${intake.receipt_no}.pdf`);
+}
+
+export function exportBananaDailyReportPdf({
+  report,
+  settings,
+  dayDetail,
+  reportTitle = 'BANANA PROCUREMENT DAILY REPORT',
+  fileNameTag,
+}: {
+  report: BananaDailyReportResponse;
+  settings: ShopSettings | null;
+  dayDetail?: BananaDayDetailResponse | null;
+  reportTitle?: string;
+  fileNameTag?: string;
+}): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const shopName = settings?.shop_name || 'Sri Murugan Agro Agencies';
+  const rangeLabel = report.range.all
+    ? 'All Time (Overall)'
+    : report.range.from === report.range.to
+      ? `Single Day: ${report.range.from || ''}`
+      : `${report.range.from || ''} to ${report.range.to || ''}`;
+
+  const generatedStr = `Generated: ${new Date().toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })}`;
+
+  const { pageHeight, margin, contentWidth } = drawHeaderBanner({
+    doc,
+    settings,
+    rightTitle: reportTitle,
+    rightLine1: `Period: ${rangeLabel}`,
+    rightLine2: generatedStr,
+  });
+
+  let y = 43;
+  doc.setTextColor(28, 25, 23);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.text('1. Banana Procurement Period Summary', margin, y);
+  y += 4;
+
+  const s = report.summary;
+  const kpis = [
+    {
+      label: 'Total Weight Bought',
+      value: `${s.total_net_kg} kg`,
+      sub: `${s.bill_count} bills • ${s.total_bunches} bunches`,
+      accent: [6, 95, 70] as [number, number, number],
+    },
+    {
+      label: 'Total Banana Value',
+      value: formatPdfRs(s.total_amount),
+      sub: `${s.days_with_activity} active days`,
+      accent: [4, 120, 87] as [number, number, number],
+    },
+    {
+      label: 'Credited to bana_credit',
+      value: formatPdfRs(s.credited_amount),
+      sub: 'Added to farmer payable balance',
+      accent: [180, 83, 9] as [number, number, number],
+    },
+    {
+      label: 'Applied to Item Debt',
+      value: formatPdfRs(s.offset_to_debt),
+      sub: 'Auto-offset at intake billing',
+      accent: [67, 56, 202] as [number, number, number],
+    },
+    {
+      label: 'Paid at Intake (Cash/GPay)',
+      value: formatPdfRs(s.paid_now),
+      sub: 'Immediate settlement at scale',
+      accent: [41, 37, 36] as [number, number, number],
+    },
+    {
+      label: 'Subsequent Farmer Payouts',
+      value: formatPdfRs(s.total_payout),
+      sub: `Cash: ${formatPdfRs(s.cash_payout)} | GPay: ${formatPdfRs(s.gpay_payout)}`,
+      accent: [3, 105, 161] as [number, number, number],
+    },
+  ];
+
+  const gap = 3.5;
+  const cardW = (contentWidth - gap * 2) / 3;
+  const cardH = 18;
+  kpis.forEach((kpi, idx) => {
+    const col = idx % 3;
+    const row = Math.floor(idx / 3);
+    const x = margin + col * (cardW + gap);
+    const cy = y + row * (cardH + gap);
+
+    doc.setFillColor(250, 250, 249);
+    doc.setDrawColor(231, 229, 228);
+    doc.roundedRect(x, cy, cardW, cardH, 2, 2, 'FD');
+    doc.setFillColor(...kpi.accent);
+    doc.rect(x, cy + 2, 1.3, cardH - 4, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(120, 113, 108);
+    doc.text(kpi.label.toUpperCase(), x + 3.5, cy + 5.2);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(28, 25, 23);
+    doc.text(kpi.value, x + 3.5, cy + 11.2);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(87, 83, 78);
+    doc.text(kpi.sub, x + 3.5, cy + 15.6, { maxWidth: cardW - 5.5 });
+  });
+
+  y += cardH * 2 + gap + 8;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(28, 25, 23);
+  doc.text('2. Day-Wise Banana Intake & Payout Breakdown', margin, y);
+
+  autoTable(doc, {
+    startY: y + 3,
+    margin: { left: margin, right: margin },
+    theme: 'striped',
+    styles: { fontSize: 7.7, cellPadding: 2.1, textColor: [28, 25, 23] },
+    headStyles: { fillColor: [6, 95, 70], textColor: [255, 255, 255], fontStyle: 'bold' },
+    footStyles: { fillColor: [236, 253, 245], textColor: [6, 95, 70], fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [248, 250, 249] },
+    columnStyles: {
+      1: { halign: 'right' },
+      2: { halign: 'right' },
+      3: { halign: 'right', fontStyle: 'bold' },
+      4: { halign: 'right', fontStyle: 'bold' },
+      5: { halign: 'right' },
+      6: { halign: 'right' },
+      7: { halign: 'right' },
+      8: { halign: 'right' },
+    },
+    head: [['Date', 'Bills', 'Farmers', 'Net kg', 'Total Value', 'Paid Now', 'Debt Offset', '+ bana_credit', 'Payouts']],
+    body:
+      report.days.length > 0
+        ? report.days.map((d) => [
+            d.date,
+            String(d.bill_count),
+            String(d.farmer_count),
+            `${d.total_net_kg}`,
+            formatPdfRs(d.total_amount),
+            formatPdfRs(d.paid_now),
+            d.offset_to_debt > 0 ? formatPdfRs(d.offset_to_debt) : '-',
+            d.credited_amount > 0 ? formatPdfRs(d.credited_amount) : '-',
+            d.total_payout > 0 ? formatPdfRs(d.total_payout) : '-',
+          ])
+        : [['No banana bills or payouts recorded for this period.', '-', '-', '-', '-', '-', '-', '-', '-']],
+    foot: [
+      [
+        'TOTAL',
+        String(s.bill_count),
+        '-',
+        `${s.total_net_kg}`,
+        formatPdfRs(s.total_amount),
+        formatPdfRs(s.paid_now),
+        formatPdfRs(s.offset_to_debt),
+        formatPdfRs(s.credited_amount),
+        formatPdfRs(s.total_payout),
+      ],
+    ],
+  });
+
+  if (dayDetail && (dayDetail.intakes.length > 0 || dayDetail.settlements.length > 0)) {
+    const afterY =
+      (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || y + 40;
+    let detailY = afterY + 8;
+    if (detailY > pageHeight - 40) {
+      doc.addPage();
+      detailY = 18;
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.text(`3. Detailed Banana Bills & Payouts on ${dayDetail.date}`, margin, detailY);
+
+    if (dayDetail.intakes.length > 0) {
+      autoTable(doc, {
+        startY: detailY + 3,
+        margin: { left: margin, right: margin },
+        theme: 'grid',
+        styles: { fontSize: 7.5, cellPadding: 2, textColor: [28, 25, 23] },
+        headStyles: { fillColor: [41, 37, 36], textColor: [255, 255, 255], fontStyle: 'bold' },
+        columnStyles: { 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right', fontStyle: 'bold' }, 6: { halign: 'right' } },
+        head: [['Bill #', 'Farmer', 'Variety', 'Net kg', 'Rate/kg', 'Total', '+ bana_credit']],
+        body: dayDetail.intakes.map((b) => [
+          b.receipt_no,
+          b.customer_name || 'Farmer',
+          b.variety,
+          `${b.net_weight_kg}`,
+          formatPdfRs(b.rate_per_kg),
+          formatPdfRs(b.total_amount),
+          b.credited_amount > 0 ? formatPdfRs(b.credited_amount) : '-',
+        ]),
+      });
+    }
+  }
+
+  drawPageFooters(doc, shopName, reportTitle);
+  const defaultTag = report.range.all
+    ? 'overall-all-time'
+    : report.range.from === report.range.to
+      ? `day-${report.range.from}`
+      : `${report.range.from}-to-${report.range.to}`;
+  doc.save(`banana-report-${fileNameTag || defaultTag}.pdf`);
 }

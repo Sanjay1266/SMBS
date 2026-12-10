@@ -3,12 +3,14 @@ import {
   AlertCircle,
   ArrowRightLeft,
   Banknote,
+  CalendarDays,
   CheckCircle2,
   FileDown,
   Printer,
   Scale,
   Smartphone,
   UserPlus,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -31,7 +33,17 @@ import type {
   ShopSettings,
 } from '../types';
 import { exportBananaReceiptPdf } from '../utils/reportPdf';
+import { BananaFarmersTab } from './BananaFarmersTab';
+import { BananaReportsTab } from './BananaReportsTab';
 import { SearchSuggestInput } from './SearchSuggestInput';
+
+function todayIsoLocal(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 interface BananaBillingViewProps {
   settings: ShopSettings | null;
@@ -53,9 +65,14 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  // Module sub-tabs
+  const [moduleTab, setModuleTab] = useState<'billing' | 'farmers' | 'reports'>('billing');
+
   // Farmer selection & intake weight form
   const [selectedFarmerId, setSelectedFarmerId] = useState<number | ''>('');
   const [farmerSearch, setFarmerSearch] = useState('');
+  const [billDate, setBillDate] = useState(todayIsoLocal);
+  const [receiptNo, setReceiptNo] = useState('');
   const [variety, setVariety] = useState('Banana');
   const [bunches, setBunches] = useState('');
   const [grossWeight, setGrossWeight] = useState('');
@@ -303,6 +320,8 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
           method: 'POST',
           body: JSON.stringify({
             customer_id: selectedFarmer.id,
+            bill_date: billDate,
+            receipt_no: receiptNo.trim() || undefined,
             variety,
             bunches: bunches ? Number(bunches) : 0,
             gross_weight_kg: usingGross ? grossNum : 0,
@@ -322,6 +341,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
       );
 
       setReceiptModal(res.intake);
+      setReceiptNo('');
       setBunches('');
       setGrossWeight('');
       setDeductionWeight('');
@@ -349,13 +369,22 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
     }
   }
 
-  async function handleConvertBanaCreditToDebt(farmer: Customer, useCustomAmount = false) {
+  async function handleConvertBanaCreditToDebt(
+    farmer: Customer,
+    useCustomAmount = false,
+    explicitAmount?: number
+  ) {
     setError('');
     setSuccessMsg('');
     setBusyAction(true);
     try {
       const maxConvert = Math.min(farmer.bana_credit, farmer.balance_due);
-      const requestedAmt = useCustomAmount ? Number(customConvertAmt[farmer.id] || 0) : maxConvert;
+      const requestedAmt =
+        explicitAmount !== undefined
+          ? explicitAmount
+          : useCustomAmount
+            ? Number(customConvertAmt[farmer.id] || 0)
+            : maxConvert;
       const res = await apiFetch<{ customer: Customer; settlement: BananaSettlement }>(
         `/api/banana/farmers/${farmer.id}/apply-credit-to-debt`,
         {
@@ -516,7 +545,69 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
         </div>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      {/* Separate Procurement Sub-Tabs */}
+      <div className="bg-white rounded-2xl border border-stone-200 p-2 flex flex-wrap gap-2 shadow-xs">
+        <button
+          type="button"
+          onClick={() => setModuleTab('billing')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition ${
+            moduleTab === 'billing'
+              ? 'bg-amber-600 text-white shadow-xs'
+              : 'text-stone-700 hover:bg-stone-100'
+          }`}
+        >
+          <Scale className="w-4 h-4" />
+          Weight Billing
+        </button>
+        <button
+          type="button"
+          onClick={() => setModuleTab('farmers')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition ${
+            moduleTab === 'farmers'
+              ? 'bg-emerald-700 text-white shadow-xs'
+              : 'text-stone-700 hover:bg-stone-100'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          Farmers &amp; Their Bills ({customers.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setModuleTab('reports')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition ${
+            moduleTab === 'reports'
+              ? 'bg-emerald-700 text-white shadow-xs'
+              : 'text-stone-700 hover:bg-stone-100'
+          }`}
+        >
+          <CalendarDays className="w-4 h-4" />
+          Daily Reports
+        </button>
+      </div>
+
+      {moduleTab === 'farmers' && (
+        <BananaFarmersTab
+          realtimeEvent={realtimeEvent}
+          onSelectReceipt={(intake) => setReceiptModal(intake)}
+          onFarmerAddedOrUpdated={() => loadAll()}
+          onConvertCreditToDebt={(farmer, amount) =>
+            handleConvertBanaCreditToDebt(farmer, amount !== undefined, amount)
+          }
+          onPayoutCredit={(farmer, method) => handlePayoutBanaCredit(farmer, method)}
+          busyAction={busyAction}
+        />
+      )}
+
+      {moduleTab === 'reports' && (
+        <BananaReportsTab
+          settings={settings}
+          realtimeEvent={realtimeEvent}
+          onSelectReceipt={(intake) => setReceiptModal(intake)}
+        />
+      )}
+
+      {moduleTab === 'billing' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: New Banana Weight Billing Entry */}
         <form
           onSubmit={handleSaveIntake}
@@ -538,6 +629,34 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               <UserPlus className="w-3.5 h-3.5" />
               + Farmer
             </button>
+          </div>
+
+          {/* Bill Date & Bill Number */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Bill Date *
+              </label>
+              <input
+                type="date"
+                required
+                value={billDate}
+                onChange={(e) => setBillDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Bill Number (opt. / auto)
+              </label>
+              <input
+                type="text"
+                value={receiptNo}
+                onChange={(e) => setReceiptNo(e.target.value.toUpperCase())}
+                placeholder={summary?.next_receipt_no || 'Auto (e.g. BAN-...)'}
+                className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-sm font-mono uppercase"
+              />
+            </div>
           </div>
 
           {/* Shared Farmer Selection */}
@@ -1158,8 +1277,8 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                           {item.customer_name} ({item.customer_phone})
                         </div>
                         <div className="text-[11px] text-stone-500">
-                          {item.net_weight_kg} kg @ {formatCurrency(item.rate_per_kg)}/kg •{' '}
-                          {formatDateTime(item.created_at)}
+                          Bill Date: {item.bill_date} • {item.net_weight_kg} kg @{' '}
+                          {formatCurrency(item.rate_per_kg)}/kg
                         </div>
                       </div>
 
@@ -1252,6 +1371,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
           )}
         </div>
       </div>
+      )}
 
       {/* Add Farmer Modal (shared DB) */}
       {showNewFarmer && (
@@ -1478,10 +1598,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                       Banana Weight Receipt
                     </div>
                     <div className="font-mono font-bold text-sm mt-0.5">
-                      {receiptModal.receipt_no}
+                      Bill #: {receiptModal.receipt_no}
                     </div>
                     <div className="text-xs text-emerald-100 mt-0.5">
-                      {formatDateTime(receiptModal.created_at)}
+                      Bill Date: {receiptModal.bill_date}
                     </div>
                   </div>
                 </div>

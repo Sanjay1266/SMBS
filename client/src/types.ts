@@ -242,6 +242,7 @@ export type BananaPaymentMethod =
 export interface BananaIntake {
   id: number;
   receipt_no: string;
+  bill_date: string;
   customer_id: number;
   customer_name?: string;
   customer_phone?: string;
@@ -279,6 +280,7 @@ export interface BananaSettlement {
 }
 
 export interface BananaSummaryResponse {
+  next_receipt_no?: string;
   today: {
     intake_count: number;
     total_net_kg: number;
@@ -302,4 +304,71 @@ export interface BananaSummaryResponse {
     total_item_debt_due: number;
   };
   activeFarmers: Customer[];
+}
+
+export interface BananaFarmerSummaryRow extends Customer {
+  banana_bill_count: number;
+  banana_total_kg: number;
+  banana_total_amount: number;
+  last_banana_bill_date: string | null;
+}
+
+export interface BananaFarmersDirectoryResponse {
+  farmers: BananaFarmerSummaryRow[];
+  totals: {
+    total_farmers: number;
+    farmers_with_bills: number;
+    total_banana_bills: number;
+    total_banana_kg: number;
+    total_bana_credit: number;
+    total_item_debt_due: number;
+  };
+}
+
+export interface BananaFarmerBillsResponse {
+  farmer: Customer;
+  bills: BananaIntake[];
+  settlements: BananaSettlement[];
+}
+
+export interface BananaDailyReportRow {
+  date: string;
+  bill_count: number;
+  farmer_count: number;
+  total_bunches: number;
+  total_net_kg: number;
+  total_amount: number;
+  paid_now: number;
+  offset_to_debt: number;
+  credited_amount: number;
+  settlement_count: number;
+  cash_payout: number;
+  gpay_payout: number;
+  total_payout: number;
+}
+
+export interface BananaDailyReportSummary {
+  days_with_activity: number;
+  bill_count: number;
+  total_bunches: number;
+  total_net_kg: number;
+  total_amount: number;
+  paid_now: number;
+  offset_to_debt: number;
+  credited_amount: number;
+  cash_payout: number;
+  gpay_payout: number;
+  total_payout: number;
+}
+
+export interface BananaDailyReportResponse {
+  range: { from: string | null; to: string | null; all: boolean };
+  summary: BananaDailyReportSummary;
+  days: BananaDailyReportRow[];
+}
+
+export interface BananaDayDetailResponse {
+  date: string;
+  intakes: BananaIntake[];
+  settlements: BananaSettlement[];
 }
