@@ -8,6 +8,7 @@ import {
   FileDown,
   Printer,
   Scale,
+  Search,
   Smartphone,
   UserPlus,
   Users,
@@ -33,6 +34,7 @@ import type {
   ShopSettings,
 } from '../types';
 import { exportBananaReceiptPdf } from '../utils/reportPdf';
+import { BananaBillsSearchTab } from './BananaBillsSearchTab';
 import { BananaFarmersTab } from './BananaFarmersTab';
 import { BananaReportsTab } from './BananaReportsTab';
 import { SearchSuggestInput } from './SearchSuggestInput';
@@ -66,7 +68,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
   const [successMsg, setSuccessMsg] = useState('');
 
   // Module sub-tabs
-  const [moduleTab, setModuleTab] = useState<'billing' | 'farmers' | 'reports'>('billing');
+  const [moduleTab, setModuleTab] = useState<'billing' | 'search' | 'farmers' | 'reports'>('billing');
 
   // Farmer selection & intake weight form
   const [selectedFarmerId, setSelectedFarmerId] = useState<number | ''>('');
@@ -97,12 +99,8 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
   const [newError, setNewError] = useState('');
   const [creatingFarmer, setCreatingFarmer] = useState(false);
 
-  // Right panel tabs & conversion modal/controls
-  const [rightTab, setRightTab] = useState<'ledger' | 'receipts' | 'settlements'>('ledger');
-  const [ledgerFilter, setLedgerFilter] = useState<'all' | 'credit' | 'both'>('all');
-  const [receiptSearch, setReceiptSearch] = useState('');
-  const [convertingFarmerId, setConvertingFarmerId] = useState<number | null>(null);
-  const [customConvertAmt, setCustomConvertAmt] = useState<Record<number, string>>({});
+  // Right panel tabs inside Weight Billing
+  const [rightTab, setRightTab] = useState<'receipts' | 'settlements'>('receipts');
   const [busyAction, setBusyAction] = useState(false);
 
   // Banana Receipt preview / print / PDF modal
@@ -371,7 +369,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
 
   async function handleConvertBanaCreditToDebt(
     farmer: Customer,
-    useCustomAmount = false,
+    _useCustomAmount = false,
     explicitAmount?: number
   ) {
     setError('');
@@ -379,12 +377,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
     setBusyAction(true);
     try {
       const maxConvert = Math.min(farmer.bana_credit, farmer.balance_due);
-      const requestedAmt =
-        explicitAmount !== undefined
-          ? explicitAmount
-          : useCustomAmount
-            ? Number(customConvertAmt[farmer.id] || 0)
-            : maxConvert;
+      const requestedAmt = explicitAmount !== undefined ? explicitAmount : maxConvert;
       const res = await apiFetch<{ customer: Customer; settlement: BananaSettlement }>(
         `/api/banana/farmers/${farmer.id}/apply-credit-to-debt`,
         {
@@ -394,7 +387,6 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
           }),
         }
       );
-      setConvertingFarmerId(null);
       setSuccessMsg(
         `Converted ${formatCurrency(res.settlement.amount)} from ${farmer.name}'s bana_credit to settle item debt. Remaining bana_credit: ${formatCurrency(res.customer.bana_credit)} | Item Debt: ${formatCurrency(res.customer.balance_due)}.`
       );
@@ -432,47 +424,16 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
     }
   }
 
-  const filteredFarmers = useMemo(() => {
-    const base = customers.filter((c) => c.bana_credit > 0 || c.balance_due > 0);
-    if (ledgerFilter === 'credit') return base.filter((c) => c.bana_credit > 0);
-    if (ledgerFilter === 'both') return base.filter((c) => c.bana_credit > 0 && c.balance_due > 0);
-    return base;
-  }, [customers, ledgerFilter]);
-
-  const filteredIntakes = useMemo(() => {
-    const q = receiptSearch.trim().toLowerCase();
-    if (!q) return intakes;
-    return intakes.filter(
-      (i) =>
-        i.receipt_no.toLowerCase().includes(q) ||
-        i.variety.toLowerCase().includes(q) ||
-        (i.customer_name || '').toLowerCase().includes(q) ||
-        (i.customer_phone || '').toLowerCase().includes(q)
-    );
-  }, [intakes, receiptSearch]);
-
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-stone-900">
-            Banana Weight Billing &amp; <span className="font-mono text-emerald-800">bana_credit</span>
-          </h1>
-          <p className="text-sm text-stone-500">
-            Buy bananas by weight from farmers in the shared database, credit their <code className="px-1 py-0.5 rounded bg-stone-200 text-xs">bana_credit</code>, and convert it to clear fertilizer/item debt.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            setNewError('');
-            setShowNewFarmer(true);
-          }}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold shadow-sm cursor-pointer"
-        >
-          <UserPlus className="w-4 h-4" />
-          Add New Farmer
-        </button>
+      <div>
+        <h1 className="text-2xl font-bold text-stone-900">
+          Banana Weight Billing &amp; <span className="font-mono text-emerald-800">bana_credit</span>
+        </h1>
+        <p className="text-sm text-stone-500">
+          Separate procurement workspace: weigh bananas from farmers, credit their{' '}
+          <code className="px-1 py-0.5 rounded bg-stone-200 text-xs">bana_credit</code>, search bills, and convert credit to agro debt.
+        </p>
       </div>
 
       {/* KPI Cards */}
@@ -561,6 +522,18 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
         </button>
         <button
           type="button"
+          onClick={() => setModuleTab('search')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition ${
+            moduleTab === 'search'
+              ? 'bg-emerald-700 text-white shadow-xs'
+              : 'text-stone-700 hover:bg-stone-100'
+          }`}
+        >
+          <Search className="w-4 h-4" />
+          Search Bills ({intakes.length})
+        </button>
+        <button
+          type="button"
           onClick={() => setModuleTab('farmers')}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition ${
             moduleTab === 'farmers'
@@ -584,6 +557,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
           Daily Reports
         </button>
       </div>
+
+      {moduleTab === 'search' && (
+        <BananaBillsSearchTab settings={settings} realtimeEvent={realtimeEvent} />
+      )}
 
       {moduleTab === 'farmers' && (
         <BananaFarmersTab
@@ -1019,250 +996,118 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
           </button>
         </form>
 
-        {/* Right: Ledger & Conversion, Receipts, Settlement History */}
+        {/* Right: Quick Selected-Farmer Conversion + Recent Receipts & Settlements Log */}
         <div className="xl:col-span-7 space-y-4">
-          <div className="bg-white rounded-2xl border border-stone-200 p-2 flex flex-wrap gap-1.5 shadow-xs">
-            <button
-              type="button"
-              onClick={() => setRightTab('ledger')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
-                rightTab === 'ledger'
-                  ? 'bg-emerald-700 text-white'
-                  : 'text-stone-600 hover:bg-stone-100'
-              }`}
-            >
-              Farmer bana_credit &amp; Debt Conversion ({filteredFarmers.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightTab('receipts')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
-                rightTab === 'receipts'
-                  ? 'bg-emerald-700 text-white'
-                  : 'text-stone-600 hover:bg-stone-100'
-              }`}
-            >
-              Weight Intake Receipts ({intakes.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightTab('settlements')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
-                rightTab === 'settlements'
-                  ? 'bg-emerald-700 text-white'
-                  : 'text-stone-600 hover:bg-stone-100'
-              }`}
-            >
-              Conversions &amp; Payouts ({settlements.length})
-            </button>
-          </div>
-
-          {rightTab === 'ledger' && (
-            <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
-              <div className="px-5 py-3.5 border-b border-stone-200 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-semibold text-stone-900 text-sm">
-                    Dual Farmer Ledger (<code className="text-emerald-800">bana_credit</code> vs. Item Debt)
-                  </h2>
-                  <p className="text-xs text-stone-500">
-                    Convert a farmer&apos;s earned <code>bana_credit</code> directly to pay off their fertilizer/pesticide debt.
-                  </p>
+          {selectedFarmer && selectedFarmer.bana_credit > 0 && (
+            <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+              <div>
+                <div className="text-xs font-bold text-emerald-950">
+                  {selectedFarmer.name} has{' '}
+                  <span className="text-emerald-800">
+                    {formatCurrency(selectedFarmer.bana_credit)} bana_credit
+                  </span>
+                  {selectedFarmer.balance_due > 0 && (
+                    <span className="text-amber-800 ml-1">
+                      &amp; {formatCurrency(selectedFarmer.balance_due)} Item Debt
+                    </span>
+                  )}
                 </div>
-                <div className="flex gap-1.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setLedgerFilter('all')}
-                    className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer ${
-                      ledgerFilter === 'all' ? 'bg-stone-800 text-white' : 'bg-stone-100 text-stone-700'
-                    }`}
-                  >
-                    All Active
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLedgerFilter('credit')}
-                    className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer ${
-                      ledgerFilter === 'credit'
-                        ? 'bg-emerald-700 text-white'
-                        : 'bg-stone-100 text-stone-700'
-                    }`}
-                  >
-                    Has bana_credit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLedgerFilter('both')}
-                    className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer ${
-                      ledgerFilter === 'both' ? 'bg-indigo-700 text-white' : 'bg-stone-100 text-stone-700'
-                    }`}
-                  >
-                    Both Credit &amp; Debt
-                  </button>
-                </div>
+                <p className="text-[11px] text-emerald-800/80 mt-0.5">
+                  Quickly convert bana_credit into item debt or pay out Cash/GPay without leaving this page.
+                </p>
               </div>
-
-              <div className="divide-y divide-stone-100 max-h-[68vh] overflow-y-auto">
-                {loading ? (
-                  <div className="p-8 text-center text-sm text-stone-500">Loading farmer ledger...</div>
-                ) : filteredFarmers.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-stone-500">
-                    No farmers in this filter yet.
-                  </div>
-                ) : (
-                  filteredFarmers.map((f) => {
-                    const maxConvert = Math.min(f.bana_credit, f.balance_due);
-                    const isCustomOpen = convertingFarmerId === f.id;
-                    return (
-                      <div key={f.id} className="p-4 space-y-2.5 hover:bg-stone-50/60">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div>
-                            <div className="font-semibold text-stone-900 text-sm flex items-center gap-2">
-                              <span>{f.name}</span>
-                              {f.farmer_id && (
-                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
-                                  {f.farmer_id}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-xs text-stone-500">
-                              {f.phone}
-                              {f.address ? ` • ${f.address}` : ''}
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-3 text-right">
-                            <div className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200">
-                              <div className="text-[10px] uppercase text-emerald-800 font-semibold">
-                                bana_credit
-                              </div>
-                              <div className="text-sm font-bold text-emerald-800">
-                                {formatCurrency(f.bana_credit)}
-                              </div>
-                            </div>
-                            <div
-                              className={`px-2.5 py-1 rounded-lg border ${
-                                f.balance_due > 0
-                                  ? 'bg-amber-50 border-amber-200'
-                                  : 'bg-stone-50 border-stone-200'
-                              }`}
-                            >
-                              <div className="text-[10px] uppercase text-stone-500 font-semibold">
-                                Item Debt
-                              </div>
-                              <div
-                                className={`text-sm font-bold ${
-                                  f.balance_due > 0 ? 'text-amber-800' : 'text-stone-600'
-                                }`}
-                              >
-                                {formatCurrency(f.balance_due)}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        {f.bana_credit > 0 && (
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            {maxConvert > 0 && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={busyAction}
-                                  onClick={() => handleConvertBanaCreditToDebt(f, false)}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-                                >
-                                  <ArrowRightLeft className="w-3.5 h-3.5" />
-                                  Convert {formatCurrency(maxConvert)} to Item Debt
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setConvertingFarmerId(isCustomOpen ? null : f.id);
-                                    setCustomConvertAmt((prev) => ({
-                                      ...prev,
-                                      [f.id]: String(maxConvert),
-                                    }));
-                                  }}
-                                  className="px-2.5 py-1.5 rounded-lg border border-indigo-200 text-indigo-800 text-xs font-medium hover:bg-indigo-50 cursor-pointer"
-                                >
-                                  {isCustomOpen ? 'Cancel' : 'Partial Convert'}
-                                </button>
-                              </>
-                            )}
-                            <button
-                              type="button"
-                              disabled={busyAction}
-                              onClick={() => handlePayoutBanaCredit(f, 'CASH')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-                            >
-                              <Banknote className="w-3.5 h-3.5" />
-                              Pay Cash ({formatCurrency(f.bana_credit)})
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyAction}
-                              onClick={() => handlePayoutBanaCredit(f, 'GPAY')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-                            >
-                              <Smartphone className="w-3.5 h-3.5" />
-                              Pay GPay
-                            </button>
-                          </div>
-                        )}
-
-                        {isCustomOpen && (
-                          <div className="flex items-center gap-2 bg-indigo-50/70 p-2 rounded-xl border border-indigo-200">
-                            <input
-                              type="number"
-                              min="1"
-                              max={maxConvert}
-                              step="any"
-                              value={customConvertAmt[f.id] || ''}
-                              onChange={(e) =>
-                                setCustomConvertAmt((prev) => ({ ...prev, [f.id]: e.target.value }))
-                              }
-                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-white text-xs"
-                              placeholder={`Amount (max ${maxConvert})`}
-                            />
-                            <button
-                              type="button"
-                              disabled={busyAction}
-                              onClick={() => handleConvertBanaCreditToDebt(f, true)}
-                              className="px-3 py-1.5 rounded-lg bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
-                            >
-                              Apply to Debt
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
+              <div className="flex flex-wrap gap-2">
+                {selectedFarmer.balance_due > 0 && (
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => handleConvertBanaCreditToDebt(selectedFarmer, false)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <ArrowRightLeft className="w-3.5 h-3.5" />
+                    Convert{' '}
+                    {formatCurrency(
+                      Math.min(selectedFarmer.bana_credit, selectedFarmer.balance_due)
+                    )}{' '}
+                    to Debt
+                  </button>
                 )}
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => handlePayoutBanaCredit(selectedFarmer, 'CASH')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Banknote className="w-3.5 h-3.5" />
+                  Pay Cash
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => handlePayoutBanaCredit(selectedFarmer, 'GPAY')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  Pay GPay
+                </button>
               </div>
             </div>
           )}
 
+          <div className="bg-white rounded-2xl border border-stone-200 p-2 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setRightTab('receipts')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                  rightTab === 'receipts'
+                    ? 'bg-emerald-700 text-white'
+                    : 'text-stone-600 hover:bg-stone-100'
+                }`}
+              >
+                Recent Weight Bills ({intakes.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab('settlements')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                  rightTab === 'settlements'
+                    ? 'bg-emerald-700 text-white'
+                    : 'text-stone-600 hover:bg-stone-100'
+                }`}
+              >
+                Conversions &amp; Payouts Log ({settlements.length})
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setModuleTab('search')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-semibold text-stone-800 cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5 text-emerald-700" />
+              Search by Bill ID / Name / Date
+            </button>
+          </div>
+
           {rightTab === 'receipts' && (
             <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
-              <div className="p-4 border-b border-stone-200 flex items-center justify-between gap-3">
-                <h2 className="font-semibold text-stone-900 text-sm">Recent Banana Intake Receipts</h2>
-                <input
-                  type="text"
-                  value={receiptSearch}
-                  onChange={(e) => setReceiptSearch(e.target.value)}
-                  placeholder="Filter receipt #, variety, or farmer..."
-                  className="px-3 py-1.5 rounded-xl border border-stone-300 text-xs w-60"
-                />
+              <div className="px-5 py-3.5 border-b border-stone-200 flex items-center justify-between gap-3">
+                <h2 className="font-semibold text-stone-900 text-sm">Recent Banana Intake Bills</h2>
+                <span className="text-xs text-stone-400">Latest entries</span>
               </div>
-              <div className="divide-y divide-stone-100 max-h-[68vh] overflow-y-auto">
-                {filteredIntakes.length === 0 ? (
+              <div className="divide-y divide-stone-100 max-h-[64vh] overflow-y-auto">
+                {loading ? (
+                  <div className="p-8 text-center text-sm text-stone-500">Loading recent bills...</div>
+                ) : intakes.length === 0 ? (
                   <div className="p-8 text-center text-sm text-stone-500">
-                    No banana weight receipts found.
+                    No banana weight bills recorded yet.
                   </div>
                 ) : (
-                  filteredIntakes.map((item) => (
+                  intakes.map((item) => (
                     <div
                       key={item.id}
-                      className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-stone-50"
+                      onClick={() => setReceiptModal(item)}
+                      className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-stone-50 cursor-pointer"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
@@ -1277,7 +1122,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                           {item.customer_name} ({item.customer_phone})
                         </div>
                         <div className="text-[11px] text-stone-500">
-                          Bill Date: {item.bill_date} • {item.net_weight_kg} kg @{' '}
+                          Bill Date: {item.bill_date} • <strong>{item.net_weight_kg} kg</strong> @{' '}
                           {formatCurrency(item.rate_per_kg)}/kg
                         </div>
                       </div>
@@ -1307,7 +1152,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                         </div>
                         <button
                           type="button"
-                          onClick={() => setReceiptModal(item)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setReceiptModal(item);
+                          }}
                           className="p-2 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 cursor-pointer"
                           title="View / Print / Download Receipt PDF"
                         >
@@ -1652,6 +1500,8 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                         <tr className="bg-emerald-800 text-white text-left text-xs uppercase">
                           <th className="py-2 px-3">Variety</th>
                           <th className="py-2 px-3 text-right">Bunches</th>
+                          <th className="py-2 px-3 text-right">Gross (kg)</th>
+                          <th className="py-2 px-3 text-right">Tare (kg)</th>
                           <th className="py-2 px-3 text-right">Net Wt (kg)</th>
                           <th className="py-2 px-3 text-right">Rate/kg</th>
                           <th className="py-2 px-3 text-right">Total Value</th>
@@ -1663,6 +1513,14 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                             {receiptModal.variety}
                           </td>
                           <td className="py-2.5 px-3 text-right">{receiptModal.bunches || '-'}</td>
+                          <td className="py-2.5 px-3 text-right">
+                            {receiptModal.gross_weight_kg > 0
+                              ? `${receiptModal.gross_weight_kg}`
+                              : '-'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {receiptModal.deduction_kg > 0 ? `${receiptModal.deduction_kg}` : '-'}
+                          </td>
                           <td className="py-2.5 px-3 text-right font-semibold">
                             {receiptModal.net_weight_kg} kg
                           </td>

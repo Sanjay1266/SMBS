@@ -570,6 +570,17 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     assert.equal(bananaDayDetail.data.intakes.length, 1);
     assert.equal(bananaDayDetail.data.intakes[0].receipt_no, 'BAN-CUSTOM-001');
 
+    // Search bills by Bill ID, Farmer Name, or Bill Date
+    const searchByBillId = await api('/api/banana/intakes?search=BAN-CUSTOM-001');
+    assert.equal(searchByBillId.status, 200);
+    assert.equal(searchByBillId.data.intakes.length, 1);
+    assert.equal(searchByBillId.data.intakes[0].net_weight_kg, 15);
+
+    const searchByDateAndName = await api('/api/banana/intakes?search=Mahesh&bill_date=2026-12-02');
+    assert.equal(searchByDateAndName.status, 200);
+    assert.equal(searchByDateAndName.data.intakes.length, 1);
+    assert.equal(searchByDateAndName.data.intakes[0].total_amount, 600);
+
     // 9. Verify product image_url update and DB-backed search suggestions
     const imgUpdate = await api(`/api/products/${product.id}`, {
       method: 'PUT',

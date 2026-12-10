@@ -446,7 +446,17 @@ function createBananaRouter(db) {
   router.get('/banana/intakes', async (req, res) => {
     const customerId = req.query.customer_id ? Number(req.query.customer_id) : null;
     const search = normalizeText(req.query.search || '');
-    const limit = Math.min(200, Math.max(10, Number(req.query.limit || 60)));
+    const billDate = String(req.query.bill_date || '').trim();
+    const from = String(req.query.from || '').trim();
+    const to = String(req.query.to || '').trim();
+    const limit = Math.min(200, Math.max(10, Number(req.query.limit || 80)));
+
+    if (billDate && !/^\d{4}-\d{2}-\d{2}$/.test(billDate)) {
+      return res.status(400).json({ error: 'bill_date must be YYYY-MM-DD.' });
+    }
+    if ((from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) || (to && !/^\d{4}-\d{2}-\d{2}$/.test(to))) {
+      return res.status(400).json({ error: 'from/to dates must be YYYY-MM-DD.' });
+    }
 
     const clauses = [];
     const params = [];
@@ -455,12 +465,24 @@ function createBananaRouter(db) {
       clauses.push('bi.customer_id = ?');
       params.push(customerId);
     }
+    if (billDate) {
+      clauses.push(`${billDayExpr} = ?`);
+      params.push(billDate);
+    }
+    if (from) {
+      clauses.push(`${billDayExpr} >= ?`);
+      params.push(from);
+    }
+    if (to) {
+      clauses.push(`${billDayExpr} <= ?`);
+      params.push(to);
+    }
     if (search) {
       clauses.push(
-        `(bi.receipt_no ${likeOp} ? OR bi.variety ${likeOp} ? OR c.name ${likeOp} ? OR c.phone ${likeOp} ? OR COALESCE(c.farmer_id, '') ${likeOp} ?)`
+        `(bi.receipt_no ${likeOp} ? OR bi.variety ${likeOp} ? OR ${billDayExpr} ${likeOp} ? OR c.name ${likeOp} ? OR c.phone ${likeOp} ? OR COALESCE(c.farmer_id, '') ${likeOp} ?)`
       );
       const like = `%${search}%`;
-      params.push(like, like, like, like, like);
+      params.push(like, like, like, like, like, like);
     }
 
     const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
