@@ -26,6 +26,8 @@ import { InvoiceModal } from './InvoiceModal';
 import { ProductThumbnail } from './ProductThumbnail';
 import { SearchSuggestInput } from './SearchSuggestInput';
 import { useRealtimeRefresh, type RealtimeChangeEvent } from '../hooks/useRealtimeSync';
+import { useToast } from '../context/ToastContext';
+import { EmptyState, GlassCard, StatusBadge } from './ui/GlassPrimitives';
 
 interface CartLine {
   product: Product;
@@ -58,6 +60,7 @@ function getProductPriceBounds(product: Product) {
 }
 
 export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps) {
+  const { pushToast } = useToast();
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [search, setSearch] = useState('');
@@ -469,6 +472,11 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
       setWalkInPhone('');
       setWalkInMatches([]);
       setSuccessMsg(`Bill ${res.sale.invoice_no} completed & stock updated.`);
+      pushToast({
+        tone: 'success',
+        title: `Bill ${res.sale.invoice_no} Completed`,
+        message: `${formatCurrency(res.sale.total_amount)} (${res.sale.payment_method})`,
+      });
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to complete sale');
@@ -478,25 +486,31 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-stone-900">Billing Counter (POS)</h1>
-          <p className="text-sm text-stone-500">
-            Select products, adjust selling rate if needed, and bill via Cash, GPay, or Customer Credit.
+          <h1 className="text-2xl font-bold text-[var(--text-primary)] tracking-tight">
+            Billing Counter (POS)
+          </h1>
+          <p className="text-sm text-[var(--text-secondary)] mt-0.5">
+            Select agro products, verify rate bounds, and bill via Cash, GPay, or Customer Credit.
           </p>
         </div>
+        <StatusBadge
+          tone={cart.length > 0 ? 'success' : 'neutral'}
+          label={`${products.filter((p) => p.stock_qty > 0).length} items ready to bill`}
+        />
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm">
+        <div className="flex items-center gap-2 bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] text-[var(--status-danger-text)] px-4 py-3 rounded-xl text-sm">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {successMsg && (
-        <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-sm">
+        <div className="flex items-center gap-2 bg-[var(--status-success-bg)] border border-[var(--status-success-border)] text-[var(--status-success-text)] px-4 py-3 rounded-xl text-sm">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{successMsg}</span>
         </div>
@@ -504,7 +518,7 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: Product Picker */}
-        <div className="xl:col-span-7 bg-white rounded-2xl border border-stone-200 p-4 shadow-xs space-y-4">
+        <GlassCard className="xl:col-span-7 p-4 sm:p-5 space-y-4">
           <SearchSuggestInput<ProductSuggestion>
             value={search}
             onChange={setSearch}
@@ -530,21 +544,23 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                     size="sm"
                   />
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm text-stone-900 truncate">{item.name}</div>
-                    <div className="text-xs text-stone-500 truncate">
+                    <div className="font-semibold text-sm text-[var(--text-primary)] truncate">
+                      {item.name}
+                    </div>
+                    <div className="text-xs text-[var(--text-muted)] truncate">
                       {item.category}
                       {item.brand ? ` • ${item.brand}` : ''}
                       {item.pack_size ? ` • ${item.pack_size}` : ''}
                     </div>
                   </div>
                 </div>
-                <div className="text-right shrink-0">
-                  <div className="font-bold text-sm text-emerald-800">
+                <div className="text-right shrink-0 tabular-nums">
+                  <div className="font-bold text-sm text-[var(--accent-emerald)]">
                     {formatCurrency(item.selling_price)}
                   </div>
                   <div
                     className={`text-[11px] font-medium ${
-                      item.stock_qty <= 0 ? 'text-red-600' : 'text-stone-500'
+                      item.stock_qty <= 0 ? 'text-[var(--status-danger-text)]' : 'text-[var(--text-muted)]'
                     }`}
                   >
                     {item.stock_qty} {item.unit}
@@ -559,10 +575,10 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
               <button
                 key={cat}
                 onClick={() => setCategory(cat)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer border ${
                   category === cat
-                    ? 'bg-emerald-700 text-white'
-                    : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-emerald)] border-[var(--border-accent)]'
+                    : 'bg-[var(--bg-glass-hover)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {cat === 'ALL' ? 'All Items' : cat}
@@ -579,24 +595,24 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                   key={product.id}
                   onClick={() => addToCart(product)}
                   disabled={outOfStock}
-                  className={`text-left p-3.5 rounded-xl border transition flex flex-col justify-between gap-2 ${
+                  className={`text-left p-3.5 rounded-xl border transition flex flex-col justify-between gap-2.5 ${
                     outOfStock
-                      ? 'bg-stone-50 border-stone-200 opacity-50 cursor-not-allowed'
-                      : 'bg-white border-stone-200 hover:border-emerald-500 hover:bg-emerald-50/30 cursor-pointer'
+                      ? 'bg-[var(--bg-glass-hover)]/40 border-[var(--border-subtle)] opacity-45 cursor-not-allowed'
+                      : 'bg-[var(--bg-glass-hover)] border-[var(--border-subtle)] hover:border-[var(--border-accent)] hover:bg-[var(--accent-soft)]/50 cursor-pointer'
                   }`}
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-emerald)] border border-[var(--border-accent)]">
                         {product.category}
                       </span>
                       <span
-                        className={`text-xs font-semibold ${
+                        className={`text-xs font-semibold tabular-nums ${
                           outOfStock
-                            ? 'text-red-600'
+                            ? 'text-[var(--status-danger-text)]'
                             : lowStock
-                            ? 'text-amber-700'
-                            : 'text-stone-500'
+                            ? 'text-[var(--status-warn-text)]'
+                            : 'text-[var(--text-muted)]'
                         }`}
                       >
                         Stock: {product.stock_qty} {product.unit}
@@ -610,45 +626,51 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                         size="md"
                       />
                       <div className="min-w-0">
-                        <div className="font-semibold text-stone-900 text-sm line-clamp-2">
+                        <div className="font-semibold text-[var(--text-primary)] text-sm line-clamp-2">
                           {product.name}
                         </div>
-                        <div className="text-xs text-stone-500 mt-0.5 truncate">
+                        <div className="text-xs text-[var(--text-muted)] mt-0.5 truncate">
                           {[product.brand, product.pack_size].filter(Boolean).join(' • ') || product.unit}
                         </div>
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center justify-between pt-2 border-t border-stone-100">
-                    <span className="font-bold text-emerald-800 text-base">
+                  <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
+                    <span className="font-bold text-[var(--accent-emerald)] text-base tabular-nums">
                       {formatCurrency(product.selling_price)}
                     </span>
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                      <Plus className="w-3.5 h-3.5" /> Add
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--text-secondary)]">
+                      <Plus className="w-3.5 h-3.5 text-[var(--accent-emerald)]" /> Add
                     </span>
                   </div>
                 </button>
               );
             })}
             {filteredProducts.length === 0 && (
-              <div className="col-span-full py-10 text-center text-sm text-stone-500">
-                No matching products found.
+              <div className="col-span-full">
+                <EmptyState
+                  icon={<ShoppingCart className="w-5 h-5" />}
+                  title="No matching products"
+                  description="Adjust your category chip or search query."
+                />
               </div>
             )}
           </div>
-        </div>
+        </GlassCard>
 
         {/* Right: Active Bill & Checkout */}
-        <div className="xl:col-span-5 bg-white rounded-2xl border border-stone-200 p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-stone-200 pb-3">
+        <GlassCard className="xl:col-span-5 p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
             <div className="flex items-center gap-2">
-              <ShoppingCart className="w-5 h-5 text-emerald-700" />
-              <h2 className="font-semibold text-stone-900">Current Bill ({cart.length} items)</h2>
+              <ShoppingCart className="w-5 h-5 text-[var(--accent-emerald)]" />
+              <h2 className="font-semibold text-[var(--text-primary)]">
+                Current Bill ({cart.length} items)
+              </h2>
             </div>
             {cart.length > 0 && (
               <button
                 onClick={() => setCart([])}
-                className="text-xs text-red-600 hover:text-red-700 font-medium cursor-pointer"
+                className="text-xs text-[var(--status-danger-text)] hover:underline font-medium cursor-pointer"
               >
                 Clear bill
               </button>
@@ -656,15 +678,15 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
           </div>
 
           {/* Customer Selector */}
-          <div className="bg-stone-50 rounded-xl p-3.5 border border-stone-200 space-y-2.5">
+          <div className="bg-[var(--bg-glass-hover)] rounded-xl p-3.5 border border-[var(--border-subtle)] space-y-2.5">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold uppercase tracking-wide text-stone-600">
+              <label className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
                 Customer / Farmer
               </label>
               <button
                 type="button"
                 onClick={() => openQuickNewCustomer(true)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-emerald)] hover:underline cursor-pointer"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 Quick New Customer
@@ -684,19 +706,23 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
               getKey={(item) => item.id}
               placeholder="Search by name, phone, Farmer ID, or Aadhaar..."
               emptyText="No matching customers found."
-              inputClassName="!py-1.5 !text-xs bg-white"
+              inputClassName="!py-1.5 !text-xs"
               renderItem={(item) => (
                 <div className="px-3 py-2 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold text-stone-900 truncate">{item.name}</div>
-                    <div className="text-[11px] text-stone-500 truncate">
+                    <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                      {item.name}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] truncate">
                       {item.phone}
                       {item.farmer_id ? ` • ID: ${item.farmer_id}` : ''}
                     </div>
                   </div>
                   <span
-                    className={`text-[11px] font-semibold shrink-0 ${
-                      item.balance_due > 0 ? 'text-amber-700' : 'text-emerald-700'
+                    className={`text-[11px] font-semibold shrink-0 tabular-nums ${
+                      item.balance_due > 0
+                        ? 'text-[var(--status-warn-text)]'
+                        : 'text-[var(--status-success-text)]'
                     }`}
                   >
                     {item.balance_due > 0 ? `Due: ${formatCurrency(item.balance_due)}` : 'Cleared'}
@@ -713,7 +739,7 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                   setWalkInMatches([]);
                 }
               }}
-              className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              className="glass-select w-full px-3 py-2 rounded-xl text-sm"
             >
               <option value="">Walk-in Customer (Enter phone/name below)</option>
               {filteredCustomers.map((c) => (
@@ -726,28 +752,30 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
             </select>
 
             {selectedCustomer ? (
-              <div className="space-y-1 pt-1 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-stone-600 truncate max-w-[60%]">
+              <div className="space-y-1.5 pt-1 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--text-muted)] truncate max-w-[60%]">
                     {selectedCustomer.address || 'No address saved'}
                   </span>
                   <span
-                    className={`font-semibold ${
-                      selectedCustomer.balance_due > 0 ? 'text-amber-700' : 'text-emerald-700'
+                    className={`font-semibold tabular-nums ${
+                      selectedCustomer.balance_due > 0
+                        ? 'text-[var(--status-warn-text)]'
+                        : 'text-[var(--status-success-text)]'
                     }`}
                   >
                     Existing Balance: {formatCurrency(selectedCustomer.balance_due)}
                   </span>
                 </div>
                 {(selectedCustomer.farmer_id || selectedCustomer.aadhaar_number) && (
-                  <div className="flex flex-wrap gap-2 text-[11px] text-stone-500">
+                  <div className="flex flex-wrap gap-2 text-[11px]">
                     {selectedCustomer.farmer_id && (
-                      <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium">
+                      <span className="px-2 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent-emerald)] border border-[var(--border-accent)] font-mono">
                         Farmer ID: {selectedCustomer.farmer_id}
                       </span>
                     )}
                     {selectedCustomer.aadhaar_number && (
-                      <span className="px-2 py-0.5 rounded bg-white text-stone-700 border border-stone-200">
+                      <span className="px-2 py-0.5 rounded-md bg-[var(--bg-charcoal)] text-[var(--text-secondary)] border border-[var(--border-subtle)] font-mono">
                         Aadhaar: {formatAadhaar(selectedCustomer.aadhaar_number)}
                       </span>
                     )}
@@ -755,10 +783,10 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                 )}
               </div>
             ) : (
-              <div className="space-y-2 pt-1 border-t border-stone-200/80">
+              <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-[10px] uppercase font-semibold text-stone-500 mb-0.5">
+                    <label className="block text-[10px] uppercase font-semibold text-[var(--text-muted)] mb-1">
                       Walk-in Phone
                     </label>
                     <input
@@ -767,19 +795,15 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                       maxLength={14}
                       value={walkInPhone}
                       onChange={(e) => setWalkInPhone(e.target.value)}
-                      placeholder="10-digit mobile (checks DB)..."
-                      className={`w-full px-2.5 py-1.5 rounded-lg border bg-white text-xs focus:outline-none focus:ring-2 ${
-                        walkInPhone.trim()
-                          ? walkInPhoneCheck.valid
-                            ? 'border-emerald-400 focus:ring-emerald-600'
-                            : 'border-red-300 focus:ring-red-500'
-                          : 'border-stone-300 focus:ring-emerald-600'
-                      }`}
+                      placeholder="10-digit mobile..."
+                      className="glass-input w-full px-2.5 py-1.5 rounded-lg text-xs font-mono"
                     />
                     {walkInPhone.trim() && (
                       <div
                         className={`mt-1 flex items-center gap-1 text-[10px] font-medium ${
-                          walkInPhoneCheck.valid ? 'text-emerald-700' : 'text-red-600'
+                          walkInPhoneCheck.valid
+                            ? 'text-[var(--status-success-text)]'
+                            : 'text-[var(--status-danger-text)]'
                         }`}
                       >
                         {walkInPhoneCheck.valid ? (
@@ -797,7 +821,7 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                     )}
                   </div>
                   <div>
-                    <label className="block text-[10px] uppercase font-semibold text-stone-500 mb-0.5">
+                    <label className="block text-[10px] uppercase font-semibold text-[var(--text-muted)] mb-1">
                       Walk-in Name
                     </label>
                     <input
@@ -805,30 +829,30 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                       value={walkInName}
                       onChange={(e) => setWalkInName(e.target.value)}
                       placeholder="Optional buyer name..."
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      className="glass-input w-full px-2.5 py-1.5 rounded-lg text-xs"
                     />
                   </div>
                 </div>
 
                 {walkInMatches.length > 0 && (
-                  <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 space-y-1.5">
-                    <div className="text-[11px] font-semibold text-emerald-900">
+                  <div className="bg-[var(--status-success-bg)] border border-[var(--status-success-border)] rounded-xl p-2.5 space-y-1.5">
+                    <div className="text-[11px] font-semibold text-[var(--status-success-text)]">
                       Matching customer found in database — select to avoid duplicate entry:
                     </div>
                     <div className="space-y-1 max-h-32 overflow-y-auto">
                       {walkInMatches.map((m) => (
                         <div
                           key={m.id}
-                          className="flex items-center justify-between gap-2 bg-white rounded-lg px-2.5 py-1.5 border border-emerald-200"
+                          className="flex items-center justify-between gap-2 bg-[var(--bg-charcoal)] rounded-lg px-2.5 py-1.5 border border-[var(--border-subtle)]"
                         >
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold text-stone-900 truncate">
+                            <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
                               {m.name}{' '}
-                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 ml-1">
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-emerald)] ml-1">
                                 {m.match_reason}
                               </span>
                             </div>
-                            <div className="text-[11px] text-stone-500 truncate">
+                            <div className="text-[11px] text-[var(--text-muted)] truncate">
                               {m.phone}
                               {m.farmer_id ? ` • ID: ${m.farmer_id}` : ''}
                               {m.balance_due > 0
@@ -845,7 +869,7 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                               setWalkInPhone('');
                               setWalkInMatches([]);
                             }}
-                            className="px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                            className="px-2.5 py-1 rounded-lg bg-[var(--accent-forest)] hover:brightness-110 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
                           >
                             Use Customer
                           </button>
@@ -857,12 +881,12 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
 
                 {walkInMatches.length === 0 &&
                   (walkInPhone.replace(/\D/g, '').length >= 10 || walkInName.trim().length >= 2) && (
-                    <div className="flex items-center justify-between text-[11px] text-stone-500 px-1">
+                    <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] px-1">
                       <span>No matching customer in database.</span>
                       <button
                         type="button"
                         onClick={() => openQuickNewCustomer(true)}
-                        className="font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
+                        className="font-semibold text-[var(--accent-emerald)] hover:underline cursor-pointer"
                       >
                         + Save as New Customer
                       </button>
@@ -875,7 +899,7 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
           {/* Cart Items */}
           <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
             {cart.length === 0 ? (
-              <div className="py-8 text-center text-sm text-stone-400 border border-dashed border-stone-200 rounded-xl">
+              <div className="py-8 text-center text-sm text-[var(--text-muted)] border border-dashed border-[var(--border-subtle)] rounded-xl">
                 Click any product on the left to start billing.
               </div>
             ) : (
@@ -895,41 +919,45 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                 return (
                   <div
                     key={line.product.id}
-                    className={`p-3 rounded-xl border bg-white space-y-2 ${
-                      rateInvalid ? 'border-red-300 bg-red-50/30' : 'border-stone-200'
+                    className={`p-3 rounded-xl border space-y-2.5 ${
+                      rateInvalid
+                        ? 'border-[var(--status-danger-border)] bg-[var(--status-danger-bg)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-glass-hover)]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="font-semibold text-sm text-stone-900">
+                        <div className="font-semibold text-sm text-[var(--text-primary)]">
                           {line.product.name}
                         </div>
-                        <div className="text-[11px] text-stone-500">
+                        <div className="text-[11px] text-[var(--text-muted)]">
                           Fixed Price: {formatCurrency(line.product.selling_price)} / {line.product.unit}
                           {priceEdited && (
-                            <span className="ml-1.5 text-amber-700 font-semibold">(Edited)</span>
+                            <span className="ml-1.5 text-[var(--status-warn-text)] font-semibold">
+                              (Edited)
+                            </span>
                           )}
                         </div>
                       </div>
                       <button
                         onClick={() => updateQty(line.product.id, 0)}
-                        className="text-stone-400 hover:text-red-600 cursor-pointer p-1"
+                        className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)] cursor-pointer p-1"
                         title="Remove item"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2 items-center">
+                    <div className="grid grid-cols-3 gap-2 items-start">
                       <div>
-                        <label className="block text-[10px] uppercase text-stone-400 font-semibold">
+                        <label className="block text-[10px] uppercase text-[var(--text-muted)] font-semibold">
                           Qty ({line.product.unit})
                         </label>
-                        <div className="flex items-center mt-0.5">
+                        <div className="flex items-center mt-1">
                           <button
                             type="button"
                             onClick={() => updateQty(line.product.id, line.qty - 1)}
-                            className="p-1.5 border border-stone-300 rounded-l-lg hover:bg-stone-100 cursor-pointer"
+                            className="p-1.5 border border-[var(--border-subtle)] bg-[var(--bg-charcoal)] text-[var(--text-secondary)] rounded-l-lg hover:text-[var(--text-primary)] cursor-pointer"
                           >
                             <Minus className="w-3 h-3" />
                           </button>
@@ -939,12 +967,12 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                             step="any"
                             value={line.qty}
                             onChange={(e) => updateQty(line.product.id, Number(e.target.value))}
-                            className="w-full text-center py-1 border-y border-stone-300 text-xs font-semibold focus:outline-none"
+                            className="w-full text-center py-1 border-y border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-primary)] text-xs font-semibold focus:outline-none tabular-nums"
                           />
                           <button
                             type="button"
                             onClick={() => updateQty(line.product.id, line.qty + 1)}
-                            className="p-1.5 border border-stone-300 rounded-r-lg hover:bg-stone-100 cursor-pointer"
+                            className="p-1.5 border border-[var(--border-subtle)] bg-[var(--bg-charcoal)] text-[var(--text-secondary)] rounded-r-lg hover:text-[var(--text-primary)] cursor-pointer"
                           >
                             <Plus className="w-3 h-3" />
                           </button>
@@ -952,7 +980,7 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                       </div>
 
                       <div>
-                        <label className="block text-[10px] uppercase text-stone-400 font-semibold">
+                        <label className="block text-[10px] uppercase text-[var(--text-muted)] font-semibold">
                           Sell Rate (₹)
                         </label>
                         <input
@@ -962,15 +990,15 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                           step="any"
                           value={line.soldPrice}
                           onChange={(e) => updateSoldPrice(line.product.id, e.target.value)}
-                          className={`w-full mt-0.5 px-2.5 py-1 rounded-lg border text-xs font-semibold focus:outline-none focus:ring-2 ${
-                            rateInvalid
-                              ? 'border-red-400 text-red-700 focus:ring-red-500'
-                              : 'border-stone-300 focus:ring-emerald-600'
+                          className={`glass-input w-full mt-1 px-2.5 py-1 rounded-lg text-xs font-semibold tabular-nums ${
+                            rateInvalid ? 'border-[var(--status-danger-border)] text-[var(--status-danger-text)]' : ''
                           }`}
                         />
                         <span
-                          className={`block text-[10px] mt-0.5 ${
-                            rateInvalid ? 'text-red-600 font-semibold' : 'text-stone-400'
+                          className={`block text-[10px] mt-0.5 tabular-nums ${
+                            rateInvalid
+                              ? 'text-[var(--status-danger-text)] font-semibold'
+                              : 'text-[var(--text-muted)]'
                           }`}
                         >
                           Range: {formatCurrency(minAllowed)}–{formatCurrency(maxAllowed)}
@@ -978,10 +1006,10 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                       </div>
 
                       <div className="text-right">
-                        <span className="block text-[10px] uppercase text-stone-400 font-semibold">
+                        <span className="block text-[10px] uppercase text-[var(--text-muted)] font-semibold">
                           Line Total
                         </span>
-                        <span className="font-bold text-sm text-stone-900">
+                        <span className="font-bold text-sm text-[var(--text-primary)] tabular-nums mt-1 inline-block">
                           {formatCurrency(lineTotal)}
                         </span>
                       </div>
@@ -993,18 +1021,18 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
           </div>
 
           {/* Payment Method */}
-          <div className="space-y-2.5 pt-2 border-t border-stone-200">
-            <label className="block text-xs font-semibold uppercase tracking-wide text-stone-600">
+          <div className="space-y-2.5 pt-2 border-t border-[var(--border-subtle)]">
+            <label className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
               Payment Mode
             </label>
             <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => setPaymentMethod('CASH')}
-                className={`py-2 px-2 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 cursor-pointer ${
+                className={`py-2 px-2 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 cursor-pointer transition-all ${
                   paymentMethod === 'CASH'
-                    ? 'bg-emerald-700 text-white border-emerald-700'
-                    : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'
+                    ? 'bg-[var(--status-success-bg)] text-[var(--status-success-text)] border-[var(--status-success-border)]'
+                    : 'bg-[var(--bg-glass-hover)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <Banknote className="w-4 h-4" />
@@ -1013,10 +1041,10 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
               <button
                 type="button"
                 onClick={() => setPaymentMethod('GPAY')}
-                className={`py-2 px-2 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 cursor-pointer ${
+                className={`py-2 px-2 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 cursor-pointer transition-all ${
                   paymentMethod === 'GPAY'
-                    ? 'bg-sky-700 text-white border-sky-700'
-                    : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'
+                    ? 'bg-[var(--status-info-bg)] text-[var(--status-info-text)] border-[var(--status-info-border)]'
+                    : 'bg-[var(--bg-glass-hover)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <Smartphone className="w-4 h-4" />
@@ -1025,10 +1053,10 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
               <button
                 type="button"
                 onClick={() => setPaymentMethod('CREDIT')}
-                className={`py-2 px-2 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 cursor-pointer ${
+                className={`py-2 px-2 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 cursor-pointer transition-all ${
                   paymentMethod === 'CREDIT'
-                    ? 'bg-amber-600 text-white border-amber-600'
-                    : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'
+                    ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn-text)] border-[var(--status-warn-border)]'
+                    : 'bg-[var(--bg-glass-hover)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <CreditCard className="w-4 h-4" />
@@ -1039,10 +1067,10 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
               <button
                 type="button"
                 onClick={() => setPaymentMethod('PARTIAL_CASH')}
-                className={`py-1.5 px-2 rounded-lg border text-xs font-medium cursor-pointer ${
+                className={`py-1.5 px-2 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
                   paymentMethod === 'PARTIAL_CASH'
-                    ? 'bg-amber-50 border-amber-500 text-amber-800 font-semibold'
-                    : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
+                    ? 'bg-[var(--status-warn-bg)] border-[var(--status-warn-border)] text-[var(--status-warn-text)]'
+                    : 'bg-[var(--bg-glass-hover)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                 }`}
               >
                 Partial Cash + Balance
@@ -1050,10 +1078,10 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
               <button
                 type="button"
                 onClick={() => setPaymentMethod('PARTIAL_GPAY')}
-                className={`py-1.5 px-2 rounded-lg border text-xs font-medium cursor-pointer ${
+                className={`py-1.5 px-2 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
                   paymentMethod === 'PARTIAL_GPAY'
-                    ? 'bg-amber-50 border-amber-500 text-amber-800 font-semibold'
-                    : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
+                    ? 'bg-[var(--status-warn-bg)] border-[var(--status-warn-border)] text-[var(--status-warn-text)]'
+                    : 'bg-[var(--bg-glass-hover)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                 }`}
               >
                 Partial GPay + Balance
@@ -1062,7 +1090,7 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
 
             {(paymentMethod === 'PARTIAL_CASH' || paymentMethod === 'PARTIAL_GPAY') && (
               <div>
-                <label className="block text-xs font-medium text-stone-700 mb-1">
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   Amount Paid Now ({paymentMethod === 'PARTIAL_CASH' ? 'Cash' : 'GPay'})
                 </label>
                 <input
@@ -1073,14 +1101,16 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                   value={partialPaid}
                   onChange={(e) => setPartialPaid(e.target.value)}
                   placeholder="Enter amount paid now"
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm tabular-nums"
                 />
               </div>
             )}
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-xs text-stone-500 mb-1">Extra Discount (₹)</label>
+                <label className="block text-xs text-[var(--text-muted)] mb-1">
+                  Extra Discount (₹)
+                </label>
                 <input
                   type="number"
                   min="0"
@@ -1088,52 +1118,52 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                   value={discount}
                   onChange={(e) => setDiscount(e.target.value)}
                   placeholder="0"
-                  className="w-full px-3 py-1.5 rounded-lg border border-stone-300 text-sm"
+                  className="glass-input w-full px-3 py-1.5 rounded-xl text-sm tabular-nums"
                 />
               </div>
               <div>
-                <label className="block text-xs text-stone-500 mb-1">Note (optional)</label>
+                <label className="block text-xs text-[var(--text-muted)] mb-1">Note (optional)</label>
                 <input
                   type="text"
                   value={billNotes}
                   onChange={(e) => setBillNotes(e.target.value)}
                   placeholder="Crop / remark..."
-                  className="w-full px-3 py-1.5 rounded-lg border border-stone-300 text-sm"
+                  className="glass-input w-full px-3 py-1.5 rounded-xl text-sm"
                 />
               </div>
             </div>
           </div>
 
           {/* Totals */}
-          <div className="bg-stone-50 rounded-xl p-4 border border-stone-200 space-y-1.5 text-sm">
-            <div className="flex justify-between text-stone-600">
+          <div className="bg-[var(--bg-glass-hover)] rounded-xl p-4 border border-[var(--border-subtle)] space-y-1.5 text-sm tabular-nums">
+            <div className="flex justify-between text-[var(--text-secondary)]">
               <span>Subtotal</span>
               <span>{formatCurrency(subtotal)}</span>
             </div>
             {discountVal > 0 && (
-              <div className="flex justify-between text-emerald-700">
+              <div className="flex justify-between text-[var(--accent-emerald)]">
                 <span>Discount</span>
                 <span>-{formatCurrency(discountVal)}</span>
               </div>
             )}
-            <div className="flex justify-between text-base font-bold text-stone-900 pt-1.5 border-t border-stone-200">
+            <div className="flex justify-between text-base font-bold text-[var(--text-primary)] pt-1.5 border-t border-[var(--border-subtle)]">
               <span>Bill Total</span>
               <span>{formatCurrency(billTotal)}</span>
             </div>
-            <div className="flex justify-between text-xs text-emerald-700 font-semibold">
+            <div className="flex justify-between text-xs text-[var(--status-success-text)] font-semibold">
               <span>Paying Now</span>
               <span>{formatCurrency(paidNow)}</span>
             </div>
             {creditAdded > 0 && (
-              <div className="flex justify-between text-xs text-amber-700 font-semibold">
+              <div className="flex justify-between text-xs text-[var(--status-warn-text)] font-semibold">
                 <span>Added to Customer Balance</span>
                 <span>{formatCurrency(creditAdded)}</span>
               </div>
             )}
             {selectedCustomer && creditAdded > 0 && (
-              <div className="flex justify-between text-xs text-stone-600 pt-1 border-t border-stone-200">
+              <div className="flex justify-between text-xs text-[var(--text-secondary)] pt-1 border-t border-[var(--border-subtle)]">
                 <span>New Total Balance for {selectedCustomer.name}</span>
-                <span className="font-bold text-amber-800">
+                <span className="font-bold text-[var(--status-warn-text)]">
                   {formatCurrency(selectedCustomer.balance_due + creditAdded)}
                 </span>
               </div>
@@ -1141,7 +1171,7 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
           </div>
 
           {validationError && cart.length > 0 && (
-            <div className="flex items-center gap-2 bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-xs font-medium">
+            <div className="flex items-center gap-2 bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] text-[var(--status-danger-text)] px-3 py-2 rounded-xl text-xs font-medium">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{validationError}</span>
             </div>
@@ -1151,38 +1181,38 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
             type="button"
             disabled={submitting || cart.length === 0 || Boolean(validationError)}
             onClick={handleCheckout}
-            className="w-full py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold shadow-sm transition cursor-pointer"
+            className="w-full py-3 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 disabled:opacity-45 text-white font-semibold transition cursor-pointer"
           >
             {submitting ? 'Saving Bill...' : `Complete Sale • ${formatCurrency(billTotal)}`}
           </button>
-        </div>
+        </GlassCard>
       </div>
 
       {/* Quick Add Customer Modal */}
       {showNewCustomer && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4 max-h-[92vh] overflow-y-auto">
-            <h3 className="text-lg font-bold text-stone-900">New Farmer / Customer</h3>
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel-elevated rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4 max-h-[92vh] overflow-y-auto">
+            <h3 className="text-lg font-bold text-[var(--text-primary)]">New Farmer / Customer</h3>
             {newCustError && (
-              <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-sm">
+              <div className="bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] text-[var(--status-danger-text)] px-3 py-2 rounded-xl text-sm">
                 {newCustError}
               </div>
             )}
             {newCustMatches.length > 0 && (
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-1.5">
-                <div className="text-xs font-semibold text-amber-900">
+              <div className="bg-[var(--status-warn-bg)] border border-[var(--status-warn-border)] rounded-xl p-3 space-y-1.5">
+                <div className="text-xs font-semibold text-[var(--status-warn-text)]">
                   Existing customer match found in database:
                 </div>
                 {newCustMatches.slice(0, 3).map((m) => (
                   <div
                     key={m.id}
-                    className="flex items-center justify-between gap-2 bg-white rounded-lg px-2.5 py-1.5 border border-amber-200 text-xs"
+                    className="flex items-center justify-between gap-2 bg-[var(--bg-charcoal)] rounded-lg px-2.5 py-1.5 border border-[var(--border-subtle)] text-xs"
                   >
                     <div className="min-w-0">
-                      <div className="font-semibold text-stone-900 truncate">
+                      <div className="font-semibold text-[var(--text-primary)] truncate">
                         {m.name} ({m.match_reason})
                       </div>
-                      <div className="text-[11px] text-stone-500 truncate">
+                      <div className="text-[11px] text-[var(--text-muted)] truncate">
                         {m.phone}
                         {m.farmer_id ? ` • ID: ${m.farmer_id}` : ''}
                       </div>
@@ -1196,7 +1226,7 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                         setWalkInName('');
                         setWalkInPhone('');
                       }}
-                      className="px-2.5 py-1 rounded-md bg-emerald-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-[var(--accent-forest)] text-white text-[11px] font-semibold shrink-0 cursor-pointer"
                     >
                       Use Existing
                     </button>
@@ -1206,19 +1236,23 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
             )}
             <form onSubmit={handleQuickCreateCustomer} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Full Name *</label>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  Full Name *
+                </label>
                 <input
                   type="text"
                   required
                   minLength={2}
                   value={newCustName}
                   onChange={(e) => setNewCustName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm"
                   placeholder="Farmer / Buyer Name"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Phone Number *</label>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  Phone Number *
+                </label>
                 <input
                   type="tel"
                   inputMode="numeric"
@@ -1226,19 +1260,15 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                   required
                   value={newCustPhone}
                   onChange={(e) => setNewCustPhone(e.target.value)}
-                  className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
-                    newCustPhone.trim()
-                      ? newCustPhoneCheck.valid
-                        ? 'border-emerald-400 focus:ring-emerald-600'
-                        : 'border-red-300 focus:ring-red-500'
-                      : 'border-stone-300 focus:ring-emerald-600'
-                  }`}
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm font-mono"
                   placeholder="10-digit mobile number"
                 />
                 {newCustPhone.trim() && (
                   <div
                     className={`mt-1 flex items-center gap-1 text-xs font-medium ${
-                      newCustPhoneCheck.valid ? 'text-emerald-700' : 'text-red-600'
+                      newCustPhoneCheck.valid
+                        ? 'text-[var(--status-success-text)]'
+                        : 'text-[var(--status-danger-text)]'
                     }`}
                   >
                     {newCustPhoneCheck.valid ? (
@@ -1257,7 +1287,7 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                     Aadhaar Card Number
                   </label>
                   <input
@@ -1266,40 +1296,44 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                     maxLength={14}
                     value={newCustAadhaar}
                     onChange={(e) => setNewCustAadhaar(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                    className="glass-input w-full px-3 py-2 rounded-xl text-sm font-mono"
                     placeholder="12-digit Aadhaar"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                     Farmer ID
                   </label>
                   <input
                     type="text"
                     value={newCustFarmerId}
                     onChange={(e) => setNewCustFarmerId(e.target.value.toUpperCase())}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm uppercase"
+                    className="glass-input w-full px-3 py-2 rounded-xl text-sm uppercase font-mono"
                     placeholder="e.g. FM-1024"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Address / Village</label>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  Address / Village
+                </label>
                 <textarea
                   rows={2}
                   value={newCustAddress}
                   onChange={(e) => setNewCustAddress(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm"
                   placeholder="Village, street, landmark..."
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Notes</label>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  Notes
+                </label>
                 <input
                   type="text"
                   value={newCustNotes}
                   onChange={(e) => setNewCustNotes(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm"
                   placeholder="Crop details or remark"
                 />
               </div>
@@ -1307,14 +1341,14 @@ export function BillingPOSView({ settings, realtimeEvent }: BillingPOSViewProps)
                 <button
                   type="button"
                   onClick={() => setShowNewCustomer(false)}
-                  className="px-4 py-2 rounded-xl border border-stone-300 text-sm font-medium text-stone-700 cursor-pointer"
+                  className="px-4 py-2 rounded-xl border border-[var(--border-subtle)] text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={creatingCustomer}
-                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 text-white text-sm font-semibold cursor-pointer"
                 >
                   {creatingCustomer ? 'Saving...' : 'Save Customer'}
                 </button>

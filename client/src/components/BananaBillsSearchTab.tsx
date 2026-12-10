@@ -16,6 +16,7 @@ import { apiFetch, formatAadhaar, formatCurrency, formatDateTime } from '../api'
 import { useRealtimeRefresh, type RealtimeChangeEvent } from '../hooks/useRealtimeSync';
 import type { BananaIntake, ShopSettings } from '../types';
 import { exportBananaReceiptPdf } from '../utils/reportPdf';
+import { EmptyState, GlassCard } from './ui/GlassPrimitives';
 
 interface BananaBillsSearchTabProps {
   settings: ShopSettings | null;
@@ -105,22 +106,22 @@ export function BananaBillsSearchTab({
   return (
     <div className="space-y-4">
       {/* Search Bar */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-xs">
+      <GlassCard className="p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative flex-1 min-w-[240px]">
-            <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search by Bill ID (e.g. BAN-...), Farmer Name, Phone, Farmer ID, or Variety..."
-              className="w-full pl-9 pr-8 py-2.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              className="glass-input w-full pl-9 pr-8 py-2.5 rounded-xl text-sm"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 aria-label="Clear search"
               >
                 <X className="w-4 h-4" />
@@ -129,20 +130,20 @@ export function BananaBillsSearchTab({
           </div>
 
           <div className="flex items-center gap-2">
-            <label className="text-xs font-semibold text-stone-600 inline-flex items-center gap-1">
-              <CalendarDays className="w-3.5 h-3.5 text-emerald-700" />
+            <label className="text-xs font-semibold text-[var(--text-secondary)] inline-flex items-center gap-1">
+              <CalendarDays className="w-3.5 h-3.5 text-[var(--accent-emerald)]" />
               Bill Date
             </label>
             <input
               type="date"
               value={billDate}
               onChange={(e) => setBillDate(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              className="glass-input px-3 py-2 rounded-xl text-sm"
             />
             <button
               type="button"
               onClick={() => setBillDate(todayIso())}
-              className="px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-semibold text-stone-700 cursor-pointer"
+              className="px-3 py-2 rounded-xl bg-[var(--bg-glass-hover)] hover:bg-[var(--accent-soft)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               Today
             </button>
@@ -153,7 +154,7 @@ export function BananaBillsSearchTab({
                   setQuery('');
                   setBillDate('');
                 }}
-                className="px-3 py-2 rounded-xl border border-stone-300 hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer"
+                className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] hover:bg-[var(--bg-glass-hover)] text-xs font-semibold text-[var(--text-secondary)] cursor-pointer"
               >
                 Reset
               </button>
@@ -162,25 +163,28 @@ export function BananaBillsSearchTab({
         </div>
 
         {/* Summary Strip for Search Matches */}
-        <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-stone-100 text-xs">
-          <span className="font-semibold text-stone-700">
-            Matching Bills: <strong className="text-stone-900">{totals.count}</strong>
+        <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-[var(--border-subtle)] text-xs tabular-nums">
+          <span className="font-semibold text-[var(--text-secondary)]">
+            Matching Bills: <strong className="text-[var(--text-primary)]">{totals.count}</strong>
           </span>
-          <span className="font-semibold text-stone-700">
-            Total Weight: <strong className="text-emerald-800">{totals.netKg} kg</strong>
+          <span className="font-semibold text-[var(--text-secondary)]">
+            Total Weight: <strong className="text-[var(--accent-emerald)]">{totals.netKg} kg</strong>
           </span>
-          <span className="font-semibold text-stone-700">
-            Total Value: <strong className="text-stone-900">{formatCurrency(totals.value)}</strong>
+          <span className="font-semibold text-[var(--text-secondary)]">
+            Total Value:{' '}
+            <strong className="text-[var(--text-primary)]">{formatCurrency(totals.value)}</strong>
           </span>
-          <span className="font-semibold text-stone-700">
+          <span className="font-semibold text-[var(--text-secondary)]">
             Credited to bana_credit:{' '}
-            <strong className="text-emerald-700">{formatCurrency(totals.credited)}</strong>
+            <strong className="text-[var(--accent-emerald)]">
+              {formatCurrency(totals.credited)}
+            </strong>
           </span>
         </div>
-      </div>
+      </GlassCard>
 
       {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm">
+        <div className="bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] text-[var(--status-danger-text)] px-4 py-3 rounded-xl text-sm">
           {error}
         </div>
       )}
@@ -188,20 +192,24 @@ export function BananaBillsSearchTab({
       {/* Split Panel: Matching Bills List + Full Bill Inspector */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Matching Bills List */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
-          <div className="px-4 py-3 border-b border-stone-200 bg-stone-50 flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wide text-stone-600">
+        <GlassCard className="lg:col-span-5 overflow-hidden">
+          <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-glass-hover)] flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wide text-[var(--text-secondary)]">
               Matching Banana Bills ({bills.length})
             </span>
           </div>
 
-          <div className="divide-y divide-stone-100 max-h-[68vh] overflow-y-auto">
+          <div className="divide-y divide-[var(--border-subtle)] max-h-[68vh] overflow-y-auto">
             {loading ? (
-              <div className="p-8 text-center text-sm text-stone-500">Searching bills...</div>
-            ) : bills.length === 0 ? (
-              <div className="p-8 text-center text-sm text-stone-500">
-                No banana bills match that Bill ID, farmer name, or date.
+              <div className="p-8 text-center text-sm text-[var(--text-muted)]">
+                Searching bills...
               </div>
+            ) : bills.length === 0 ? (
+              <EmptyState
+                icon={<Search className="w-5 h-5" />}
+                title="No banana bills found"
+                description="No banana bills match that Bill ID, farmer name, or date."
+              />
             ) : (
               bills.map((bill) => {
                 const isSelected = bill.id === selectedBillId;
@@ -212,39 +220,39 @@ export function BananaBillsSearchTab({
                     onClick={() => setSelectedBillId(bill.id)}
                     className={`w-full p-4 text-left transition cursor-pointer ${
                       isSelected
-                        ? 'bg-emerald-50/90 border-l-4 border-l-emerald-700'
-                        : 'hover:bg-stone-50'
+                        ? 'bg-[var(--accent-soft)] border-l-4 border-l-[var(--accent-emerald)]'
+                        : 'hover:bg-[var(--bg-glass-hover)]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-xs font-bold text-stone-900">
+                          <span className="font-mono text-xs font-bold text-[var(--text-primary)]">
                             {bill.receipt_no}
                           </span>
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 font-semibold">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-glass-hover)] text-[var(--text-secondary)] border border-[var(--border-subtle)] font-semibold font-mono">
                             {bill.bill_date}
                           </span>
                         </div>
-                        <div className="text-xs font-semibold text-stone-800 mt-1 truncate">
+                        <div className="text-xs font-semibold text-[var(--text-primary)] mt-1 truncate">
                           {bill.customer_name} • {bill.customer_phone}
                         </div>
-                        <div className="text-[11px] text-stone-500 mt-0.5">
+                        <div className="text-[11px] text-[var(--text-muted)] mt-0.5 tabular-nums">
                           {bill.variety} • <strong>{bill.net_weight_kg} kg</strong> @{' '}
                           {formatCurrency(bill.rate_per_kg)}/kg
                         </div>
                       </div>
-                      <div className="text-right shrink-0">
-                        <div className="font-bold text-sm text-stone-900">
+                      <div className="text-right shrink-0 tabular-nums">
+                        <div className="font-bold text-sm text-[var(--text-primary)]">
                           {formatCurrency(bill.total_amount)}
                         </div>
                         {bill.credited_amount > 0 && (
-                          <div className="text-[10px] font-semibold text-emerald-700">
+                          <div className="text-[10px] font-semibold text-[var(--accent-emerald)]">
                             +{formatCurrency(bill.credited_amount)} bana_credit
                           </div>
                         )}
                         {bill.offset_to_debt > 0 && (
-                          <div className="text-[10px] font-semibold text-indigo-700">
+                          <div className="text-[10px] font-semibold text-[var(--status-info-text)]">
                             Debt -{formatCurrency(bill.offset_to_debt)}
                           </div>
                         )}
@@ -255,18 +263,18 @@ export function BananaBillsSearchTab({
               })
             )}
           </div>
-        </div>
+        </GlassCard>
 
-        {/* Right: Full Bill Details Inspector */}
+        {/* Right: Full Bill Details Inspector (White-Paper Receipt Preview for Accurate Print) */}
         <div className="lg:col-span-7">
           {!selectedBill ? (
-            <div className="bg-white rounded-2xl border border-stone-200 p-10 text-center text-sm text-stone-500">
+            <GlassCard className="p-10 text-center text-sm text-[var(--text-muted)]">
               Select any bill from the list to view full weights, kg breakdown, rates, farmer ledger details, and PDF print actions.
-            </div>
+            </GlassCard>
           ) : (
             <div
               id="printable-invoice"
-              className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs"
+              className="bg-white text-stone-900 rounded-2xl border border-stone-200 overflow-hidden shadow-xl"
             >
               {/* Emerald Header */}
               <div className="bg-emerald-800 text-white px-6 py-5 flex flex-wrap items-start justify-between gap-4">

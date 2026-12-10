@@ -78,7 +78,7 @@ export function SearchSuggestInput<T>({
   return (
     <div ref={containerRef} className={`relative ${className}`}>
       <div className="relative">
-        <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
           type="text"
           value={value}
@@ -112,10 +112,10 @@ export function SearchSuggestInput<T>({
             }
           }}
           placeholder={placeholder}
-          className={`w-full pl-10 pr-8 py-2.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600 ${inputClassName}`}
+          className={`w-full pl-10 pr-8 py-2.5 rounded-xl glass-input text-sm ${inputClassName}`}
         />
         {loading ? (
-          <Loader2 className="w-4 h-4 text-emerald-600 animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
+          <Loader2 className="w-4 h-4 text-[var(--accent-emerald)] animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
         ) : (
           value && (
             <button
@@ -124,7 +124,7 @@ export function SearchSuggestInput<T>({
                 onChange('');
                 setOpen(true);
               }}
-              className="text-stone-400 hover:text-stone-600 absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 cursor-pointer"
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 cursor-pointer"
               aria-label="Clear search"
             >
               <X className="w-3.5 h-3.5" />
@@ -134,9 +134,9 @@ export function SearchSuggestInput<T>({
       </div>
 
       {open && (
-        <div className="absolute z-30 left-0 right-0 mt-1.5 bg-white border border-stone-200 rounded-xl shadow-xl max-h-72 overflow-y-auto divide-y divide-stone-100">
+        <div className="absolute z-30 left-0 right-0 mt-1.5 glass-panel-elevated bg-[var(--bg-popover)] border border-[var(--border-strong)] rounded-xl shadow-2xl max-h-72 overflow-y-auto divide-y divide-[var(--border-subtle)]">
           {suggestions.length === 0 && !loading ? (
-            <div className="px-4 py-3 text-xs text-stone-500">{emptyText}</div>
+            <div className="px-4 py-3 text-xs text-[var(--text-muted)]">{emptyText}</div>
           ) : (
             suggestions.map((item, idx) => (
               <button
@@ -148,7 +148,9 @@ export function SearchSuggestInput<T>({
                 }}
                 onMouseEnter={() => setHighlightedIndex(idx)}
                 className={`w-full text-left transition cursor-pointer ${
-                  idx === highlightedIndex ? 'bg-emerald-50' : 'hover:bg-stone-50'
+                  idx === highlightedIndex
+                    ? 'bg-[var(--accent-soft)]'
+                    : 'hover:bg-[var(--bg-glass-hover)]'
                 }`}
               >
                 {renderItem(item, idx === highlightedIndex)}

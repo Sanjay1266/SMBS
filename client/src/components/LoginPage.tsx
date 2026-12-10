@@ -64,29 +64,31 @@ export function LoginPage({ needsSetup, onLoggedIn }: LoginPageProps) {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-emerald-950 via-emerald-900 to-stone-900 flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-emerald-100 overflow-hidden">
-        <div className="bg-emerald-800 text-white px-8 py-7">
-          <div className="flex items-center gap-3 mb-2">
-            <div className="w-11 h-11 rounded-xl bg-emerald-600/80 flex items-center justify-center border border-emerald-400/40">
-              <Sprout className="w-6 h-6 text-emerald-100" />
+    <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--bg-deep)]">
+      <div className="w-full max-w-md glass-panel-elevated rounded-2xl overflow-hidden shadow-2xl">
+        <div className="px-7 py-6 border-b border-[var(--border-subtle)] bg-[var(--bg-glass-hover)]">
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-[var(--accent-soft)] border border-[var(--border-accent)] flex items-center justify-center shrink-0">
+              <Sprout className="w-5 h-5 text-[var(--accent-emerald)]" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight">Sri Murugan Agro Agencies</h1>
-              <p className="text-xs text-emerald-200">
+              <h1 className="text-lg font-bold tracking-tight text-[var(--text-primary)]">
+                Sri Murugan Agro Agencies
+              </h1>
+              <p className="text-xs text-[var(--text-secondary)]">
                 Pesticide, Insecticide &amp; Fertilizer Shop Admin
               </p>
             </div>
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-8 space-y-4">
+        <form onSubmit={handleSubmit} className="p-7 space-y-4">
           <div>
-            <h2 className="text-lg font-semibold text-stone-900 flex items-center gap-2">
-              {needsSetup && <ShieldCheck className="w-5 h-5 text-emerald-700" />}
+            <h2 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+              {needsSetup && <ShieldCheck className="w-5 h-5 text-[var(--accent-emerald)]" />}
               {needsSetup ? 'First-Time Admin Setup' : 'Admin Sign In'}
             </h2>
-            <p className="text-sm text-stone-500 mt-0.5">
+            <p className="text-xs text-[var(--text-secondary)] mt-1">
               {needsSetup
                 ? 'Create your local shop administrator account to protect inventory and customer records.'
                 : 'Sign in to manage inventory, billing, and customer credit accounts.'}
@@ -94,23 +96,36 @@ export function LoginPage({ needsSetup, onLoggedIn }: LoginPageProps) {
           </div>
 
           {error && (
-            <div className="flex items-start gap-2.5 bg-red-50 border border-red-200 text-red-700 px-3.5 py-2.5 rounded-xl text-sm">
+            <div
+              className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium border"
+              style={{
+                backgroundColor: 'var(--status-danger-bg)',
+                borderColor: 'var(--status-danger-border)',
+                color: 'var(--status-danger-text)',
+              }}
+            >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
           <div>
-            <label className="block text-sm font-medium text-stone-700 mb-1.5">Username</label>
+            <label
+              htmlFor="login-username"
+              className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5"
+            >
+              Username
+            </label>
             <div className="relative">
-              <User className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <User className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                id="login-username"
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
                 minLength={3}
-                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600 text-sm"
+                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl glass-input text-sm"
                 placeholder="admin"
               />
             </div>
@@ -118,31 +133,41 @@ export function LoginPage({ needsSetup, onLoggedIn }: LoginPageProps) {
 
           {needsSetup && (
             <div>
-              <label className="block text-sm font-medium text-stone-700 mb-1.5">
+              <label
+                htmlFor="setup-display-name"
+                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5"
+              >
                 Display Name
               </label>
               <input
+                id="setup-display-name"
                 type="text"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 required
-                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600 text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl glass-input text-sm"
                 placeholder="Shop Owner"
               />
             </div>
           )}
 
           <div>
-            <label className="block text-sm font-medium text-stone-700 mb-1.5">Password</label>
+            <label
+              htmlFor="login-password"
+              className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5"
+            >
+              Password
+            </label>
             <div className="relative">
-              <Lock className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                id="login-password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
                 minLength={needsSetup ? 6 : 1}
-                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600 text-sm"
+                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl glass-input text-sm"
                 placeholder={needsSetup ? 'At least 6 characters' : 'Enter admin password'}
               />
             </div>
@@ -150,18 +175,22 @@ export function LoginPage({ needsSetup, onLoggedIn }: LoginPageProps) {
 
           {needsSetup && (
             <div>
-              <label className="block text-sm font-medium text-stone-700 mb-1.5">
+              <label
+                htmlFor="setup-confirm-password"
+                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5"
+              >
                 Confirm Password
               </label>
               <div className="relative">
-                <Lock className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
+                  id="setup-confirm-password"
                   type="password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   required
                   minLength={6}
-                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600 text-sm"
+                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl glass-input text-sm"
                   placeholder="Re-enter password"
                 />
               </div>
@@ -171,15 +200,15 @@ export function LoginPage({ needsSetup, onLoggedIn }: LoginPageProps) {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-semibold rounded-xl transition cursor-pointer shadow-sm"
+            className="w-full py-2.5 px-4 bg-[var(--accent-forest)] hover:bg-[var(--accent-emerald)] hover:text-black disabled:opacity-60 text-white font-semibold rounded-xl transition cursor-pointer shadow-sm text-sm"
           >
             {loading
               ? needsSetup
                 ? 'Creating Admin Account...'
                 : 'Signing in...'
               : needsSetup
-              ? 'Create Admin Account & Enter Shop'
-              : 'Sign In to Shop Counter'}
+                ? 'Create Admin Account & Enter Shop'
+                : 'Sign In to Shop Counter'}
           </button>
         </form>
       </div>

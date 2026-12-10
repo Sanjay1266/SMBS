@@ -10,13 +10,41 @@ interface ProductThumbnailProps {
 }
 
 const CATEGORY_STYLES: Record<string, { bg: string; fg: string; border: string }> = {
-  Pesticide: { bg: 'bg-emerald-50', fg: 'text-emerald-700', border: 'border-emerald-200' },
-  Insecticide: { bg: 'bg-amber-50', fg: 'text-amber-700', border: 'border-amber-200' },
-  Fertilizer: { bg: 'bg-lime-50', fg: 'text-lime-700', border: 'border-lime-200' },
-  Herbicide: { bg: 'bg-teal-50', fg: 'text-teal-700', border: 'border-teal-200' },
-  Fungicide: { bg: 'bg-sky-50', fg: 'text-sky-700', border: 'border-sky-200' },
-  Seeds: { bg: 'bg-yellow-50', fg: 'text-yellow-700', border: 'border-yellow-200' },
-  Other: { bg: 'bg-stone-100', fg: 'text-stone-600', border: 'border-stone-200' },
+  Pesticide: {
+    bg: 'bg-[var(--status-success-bg)]',
+    fg: 'text-[var(--status-success-text)]',
+    border: 'border-[var(--status-success-border)]',
+  },
+  Insecticide: {
+    bg: 'bg-[var(--status-warn-bg)]',
+    fg: 'text-[var(--status-warn-text)]',
+    border: 'border-[var(--status-warn-border)]',
+  },
+  Fertilizer: {
+    bg: 'bg-[var(--status-success-bg)]',
+    fg: 'text-[var(--accent-emerald)]',
+    border: 'border-[var(--border-accent)]',
+  },
+  Herbicide: {
+    bg: 'bg-[var(--status-info-bg)]',
+    fg: 'text-[var(--status-info-text)]',
+    border: 'border-[var(--status-info-border)]',
+  },
+  Fungicide: {
+    bg: 'bg-[var(--status-info-bg)]',
+    fg: 'text-[var(--status-info-text)]',
+    border: 'border-[var(--status-info-border)]',
+  },
+  Seeds: {
+    bg: 'bg-[var(--status-warn-bg)]',
+    fg: 'text-[var(--status-warn-text)]',
+    border: 'border-[var(--status-warn-border)]',
+  },
+  Other: {
+    bg: 'bg-[var(--bg-glass-hover)]',
+    fg: 'text-[var(--text-secondary)]',
+    border: 'border-[var(--border-subtle)]',
+  },
 };
 
 function CategoryIcon({ category, className }: { category: string; className: string }) {
@@ -62,7 +90,7 @@ export function ProductThumbnail({
         src={imageUrl}
         alt={name}
         onError={() => setFailed(true)}
-        className={`${dims} object-cover border border-stone-200 bg-white shrink-0`}
+        className={`${dims} object-cover border border-[var(--border-subtle)] bg-[var(--bg-charcoal)] shrink-0`}
       />
     );
   }

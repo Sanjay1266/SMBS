@@ -41,6 +41,8 @@ import { BananaBillsSearchTab } from './BananaBillsSearchTab';
 import { BananaFarmersTab } from './BananaFarmersTab';
 import { BananaReportsTab } from './BananaReportsTab';
 import { SearchSuggestInput } from './SearchSuggestInput';
+import { useToast } from '../context/ToastContext';
+import { EmptyState, GlassCard, StatMetricCard, StatusBadge } from './ui/GlassPrimitives';
 
 function todayIsoLocal(): string {
   const now = new Date();
@@ -96,6 +98,7 @@ function computeLineStats(line: VarietyLineInput) {
 }
 
 export function BananaBillingView({ settings, realtimeEvent }: BananaBillingViewProps) {
+  const { pushToast } = useToast();
   const [summary, setSummary] = useState<BananaSummaryResponse | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [intakes, setIntakes] = useState<BananaIntake[]>([]);
@@ -479,6 +482,11 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
             : ''
         }`
       );
+      pushToast({
+        tone: 'success',
+        title: `${isEdit ? 'Updated' : 'Saved'} Banana Bill ${res.intake.receipt_no}`,
+        message: `${res.intake.net_weight_kg} kg • ${formatCurrency(res.intake.total_amount)}`,
+      });
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save banana billing entry');
@@ -510,6 +518,11 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
       setSuccessMsg(
         `Converted ${formatCurrency(res.settlement.amount)} from ${farmer.name}'s bana_credit to settle item debt. Remaining bana_credit: ${formatCurrency(res.customer.bana_credit)} | Item Debt: ${formatCurrency(res.customer.balance_due)}.`
       );
+      pushToast({
+        tone: 'info',
+        title: 'bana_credit Converted to Item Debt',
+        message: `${formatCurrency(res.settlement.amount)} settled for ${farmer.name}`,
+      });
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to convert bana_credit to item debt');
@@ -536,6 +549,11 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
       setSuccessMsg(
         `Paid ${formatCurrency(res.settlement.amount)} (${method}) to ${farmer.name}. Remaining bana_credit: ${formatCurrency(res.customer.bana_credit)}.`
       );
+      pushToast({
+        tone: 'success',
+        title: `Farmer Payout (${method})`,
+        message: `${formatCurrency(res.settlement.amount)} paid to ${farmer.name}`,
+      });
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to record payout');
@@ -546,95 +564,79 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold text-stone-900">
-          Banana Weight Billing &amp; <span className="font-mono text-emerald-800">bana_credit</span>
-        </h1>
-        <p className="text-sm text-stone-500">
-          Separate procurement workspace: weigh bananas from farmers, credit their{' '}
-          <code className="px-1 py-0.5 rounded bg-stone-200 text-xs">bana_credit</code>, search bills, and convert credit to agro debt.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-[var(--text-primary)] tracking-tight">
+            Banana Weight Billing &amp;{' '}
+            <span className="font-mono text-[var(--accent-emerald)]">bana_credit</span>
+          </h1>
+          <p className="text-sm text-[var(--text-secondary)] mt-0.5">
+            Separate procurement workspace: weigh bananas from farmers, credit their{' '}
+            <code className="px-1.5 py-0.5 rounded bg-[var(--bg-glass-hover)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--accent-emerald)]">
+              bana_credit
+            </code>
+            , search bills, and convert credit to agro debt.
+          </p>
+        </div>
+        <StatusBadge tone="success" label="Separate Procurement Desk" />
       </div>
 
       {/* KPI Cards */}
       {summary && (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <div className="bg-white rounded-2xl border border-stone-200 p-4 shadow-xs">
-            <div className="text-xs font-semibold uppercase text-stone-500 flex justify-between">
-              <span>Today&apos;s Banana Intake</span>
-              <Scale className="w-4 h-4 text-emerald-700" />
-            </div>
-            <div className="text-2xl font-bold text-stone-900 mt-1.5">
-              {summary.today.total_net_kg} kg
-            </div>
-            <div className="text-xs text-stone-500 mt-0.5">
-              {summary.today.intake_count} receipts • Value {formatCurrency(summary.today.total_amount)}
-            </div>
-          </div>
-
-          <div className="bg-emerald-50/70 rounded-2xl border border-emerald-200 p-4 shadow-xs">
-            <div className="text-xs font-semibold uppercase text-emerald-900 flex justify-between">
-              <span>Total bana_credit Payable</span>
-              <Wallet className="w-4 h-4 text-emerald-700" />
-            </div>
-            <div className="text-2xl font-bold text-emerald-800 mt-1.5">
-              {formatCurrency(summary.overall.total_bana_credit)}
-            </div>
-            <div className="text-xs text-emerald-700 mt-0.5">
-              Owed to {summary.overall.farmers_with_bana_credit} farmers for bananas supplied
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-stone-200 p-4 shadow-xs">
-            <div className="text-xs font-semibold uppercase text-stone-500 flex justify-between">
-              <span>Converted to Item Debt</span>
-              <ArrowRightLeft className="w-4 h-4 text-indigo-600" />
-            </div>
-            <div className="text-2xl font-bold text-indigo-700 mt-1.5">
-              {formatCurrency(summary.overall.total_debt_offset)}
-            </div>
-            <div className="text-xs text-stone-500 mt-0.5">
-              Item debt still due across shop: {formatCurrency(summary.overall.total_item_debt_due)}
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-stone-200 p-4 shadow-xs">
-            <div className="text-xs font-semibold uppercase text-stone-500 flex justify-between">
-              <span>Total Weight Bought (All)</span>
-              <Banknote className="w-4 h-4 text-stone-600" />
-            </div>
-            <div className="text-2xl font-bold text-stone-900 mt-1.5">
-              {summary.overall.total_net_kg} kg
-            </div>
-            <div className="text-xs text-stone-500 mt-0.5">
-              Total paid out: {formatCurrency(summary.overall.total_cash_payout + summary.overall.total_gpay_payout + summary.overall.paid_now)}
-            </div>
-          </div>
+          <StatMetricCard
+            label="Today's Banana Intake"
+            value={`${summary.today.total_net_kg} kg`}
+            subtext={`${summary.today.intake_count} receipts • Value ${formatCurrency(summary.today.total_amount)}`}
+            icon={<Scale className="w-4 h-4" />}
+            tone="default"
+          />
+          <StatMetricCard
+            label="Total bana_credit Payable"
+            value={formatCurrency(summary.overall.total_bana_credit)}
+            subtext={`Owed to ${summary.overall.farmers_with_bana_credit} farmers for bananas supplied`}
+            icon={<Wallet className="w-4 h-4" />}
+            tone="emerald"
+          />
+          <StatMetricCard
+            label="Converted to Item Debt"
+            value={formatCurrency(summary.overall.total_debt_offset)}
+            subtext={`Item debt still due across shop: ${formatCurrency(summary.overall.total_item_debt_due)}`}
+            icon={<ArrowRightLeft className="w-4 h-4" />}
+            tone="info"
+          />
+          <StatMetricCard
+            label="Total Weight Bought (All)"
+            value={`${summary.overall.total_net_kg} kg`}
+            subtext={`Total paid out: ${formatCurrency(summary.overall.total_cash_payout + summary.overall.total_gpay_payout + summary.overall.paid_now)}`}
+            icon={<Banknote className="w-4 h-4" />}
+            tone="default"
+          />
         </div>
       )}
 
       {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm flex items-center gap-2">
+        <div className="bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] text-[var(--status-danger-text)] px-4 py-3 rounded-xl text-sm flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
       {successMsg && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-sm flex items-center gap-2">
+        <div className="bg-[var(--status-success-bg)] border border-[var(--status-success-border)] text-[var(--status-success-text)] px-4 py-3 rounded-xl text-sm flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{successMsg}</span>
         </div>
       )}
 
       {/* Separate Procurement Sub-Tabs */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-2 flex flex-wrap gap-2 shadow-xs">
+      <GlassCard className="p-2 flex flex-wrap gap-2">
         <button
           type="button"
           onClick={() => setModuleTab('billing')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition ${
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition border ${
             moduleTab === 'billing'
-              ? 'bg-amber-600 text-white shadow-xs'
-              : 'text-stone-700 hover:bg-stone-100'
+              ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn-text)] border-[var(--status-warn-border)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-glass-hover)] border-transparent'
           }`}
         >
           <Scale className="w-4 h-4" />
@@ -643,10 +645,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
         <button
           type="button"
           onClick={() => setModuleTab('search')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition ${
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition border ${
             moduleTab === 'search'
-              ? 'bg-emerald-700 text-white shadow-xs'
-              : 'text-stone-700 hover:bg-stone-100'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent-emerald)] border-[var(--border-accent)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-glass-hover)] border-transparent'
           }`}
         >
           <Search className="w-4 h-4" />
@@ -655,10 +657,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
         <button
           type="button"
           onClick={() => setModuleTab('farmers')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition ${
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition border ${
             moduleTab === 'farmers'
-              ? 'bg-emerald-700 text-white shadow-xs'
-              : 'text-stone-700 hover:bg-stone-100'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent-emerald)] border-[var(--border-accent)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-glass-hover)] border-transparent'
           }`}
         >
           <Users className="w-4 h-4" />
@@ -667,16 +669,16 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
         <button
           type="button"
           onClick={() => setModuleTab('reports')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition ${
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition border ${
             moduleTab === 'reports'
-              ? 'bg-emerald-700 text-white shadow-xs'
-              : 'text-stone-700 hover:bg-stone-100'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent-emerald)] border-[var(--border-accent)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-glass-hover)] border-transparent'
           }`}
         >
           <CalendarDays className="w-4 h-4" />
           Daily Reports
         </button>
-      </div>
+      </GlassCard>
 
       {moduleTab === 'search' && (
         <BananaBillsSearchTab
@@ -713,12 +715,14 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
         {/* Left: New / Edit Banana Weight Billing Entry */}
         <form
           onSubmit={handleSaveIntake}
-          className={`xl:col-span-5 bg-white rounded-2xl border p-5 space-y-4 shadow-xs ${
-            editingIntake ? 'border-amber-400 ring-2 ring-amber-200' : 'border-stone-200'
+          className={`xl:col-span-5 glass-panel rounded-2xl border p-5 space-y-4 ${
+            editingIntake
+              ? 'border-[var(--status-warn-border)] ring-1 ring-[var(--status-warn-border)]'
+              : ''
           }`}
         >
           {editingIntake && (
-            <div className="bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-950">
+            <div className="bg-[var(--status-warn-bg)] border border-[var(--status-warn-border)] rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-[var(--status-warn-text)]">
               <div>
                 <span className="font-bold">Editing Bill: </span>
                 <span className="font-mono font-bold">{editingIntake.receipt_no}</span>
@@ -726,16 +730,16 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               <button
                 type="button"
                 onClick={resetIntakeForm}
-                className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 font-semibold hover:bg-amber-100 cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-[var(--bg-charcoal)] border border-[var(--status-warn-border)] font-semibold hover:brightness-110 cursor-pointer"
               >
                 Cancel Edit
               </button>
             </div>
           )}
 
-          <div className="flex items-center justify-between border-b border-stone-200 pb-3">
-            <div className="flex items-center gap-2 font-bold text-stone-900">
-              <Scale className="w-4 h-4 text-emerald-700" />
+          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+            <div className="flex items-center gap-2 font-bold text-[var(--text-primary)]">
+              <Scale className="w-4 h-4 text-[var(--accent-emerald)]" />
               {editingIntake ? 'Edit Banana Weight Bill' : 'New Banana Weight Billing'}
             </div>
             <button
@@ -744,7 +748,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                 setNewError('');
                 setShowNewFarmer(true);
               }}
-              className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 cursor-pointer"
+              className="text-xs font-semibold text-[var(--accent-emerald)] hover:underline inline-flex items-center gap-1 cursor-pointer"
             >
               <UserPlus className="w-3.5 h-3.5" />
               + Farmer
@@ -754,7 +758,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
           {/* Bill Date & Bill Number */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
+              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                 Bill Date *
               </label>
               <input
@@ -762,11 +766,11 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                 required
                 value={billDate}
                 onChange={(e) => setBillDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-sm"
+                className="glass-input w-full px-3 py-2 rounded-xl text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
+              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                 Bill Number (opt. / auto)
               </label>
               <input
@@ -774,14 +778,14 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                 value={receiptNo}
                 onChange={(e) => setReceiptNo(e.target.value.toUpperCase())}
                 placeholder={summary?.next_receipt_no || 'Auto (e.g. BAN-...)'}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-sm font-mono uppercase"
+                className="glass-input w-full px-3 py-2 rounded-xl text-sm font-mono uppercase"
               />
             </div>
           </div>
 
           {/* Shared Farmer Selection */}
-          <div className="space-y-2 bg-stone-50 p-3 rounded-xl border border-stone-200">
-            <label className="block text-xs font-semibold uppercase tracking-wide text-stone-600">
+          <div className="space-y-2.5 bg-[var(--bg-glass-hover)] p-3.5 rounded-xl border border-[var(--border-subtle)]">
+            <label className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
               Select Farmer (Shared Database) *
             </label>
             <SearchSuggestInput<CustomerSuggestion>
@@ -798,18 +802,22 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               renderItem={(item) => (
                 <div className="px-3 py-2 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold text-stone-900 truncate">{item.name}</div>
-                    <div className="text-[11px] text-stone-500 truncate">
+                    <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                      {item.name}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] truncate font-mono">
                       {item.phone}
                       {item.farmer_id ? ` • ID: ${item.farmer_id}` : ''}
                     </div>
                   </div>
-                  <div className="text-right shrink-0 text-[10px] font-semibold space-y-0.5">
-                    <div className="text-emerald-700">
+                  <div className="text-right shrink-0 text-[10px] font-semibold space-y-0.5 tabular-nums">
+                    <div className="text-[var(--accent-emerald)]">
                       bana_credit: {formatCurrency(item.bana_credit)}
                     </div>
                     {item.balance_due > 0 && (
-                      <div className="text-amber-700">Debt: {formatCurrency(item.balance_due)}</div>
+                      <div className="text-[var(--status-warn-text)]">
+                        Debt: {formatCurrency(item.balance_due)}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -823,7 +831,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                 const found = customers.find((c) => c.id === Number(id));
                 if (found) setFarmerSearch(found.name);
               }}
-              className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              className="glass-select w-full px-3 py-2 rounded-xl text-sm"
             >
               <option value="">-- Choose Farmer / Customer --</option>
               {customers.map((c) => (
@@ -837,28 +845,30 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
             </select>
 
             {selectedFarmer && (
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5">
-                  <div className="text-[10px] uppercase font-semibold text-emerald-800">
+              <div className="grid grid-cols-2 gap-2 pt-1 tabular-nums">
+                <div className="rounded-xl bg-[var(--status-success-bg)] border border-[var(--status-success-border)] px-3 py-2">
+                  <div className="text-[10px] uppercase font-semibold text-[var(--status-success-text)]">
                     Current bana_credit
                   </div>
-                  <div className="text-sm font-bold text-emerald-900">
+                  <div className="text-sm font-bold text-[var(--accent-emerald)]">
                     {formatCurrency(selectedFarmer.bana_credit)}
                   </div>
                 </div>
                 <div
-                  className={`rounded-lg border px-2.5 py-1.5 ${
+                  className={`rounded-xl border px-3 py-2 ${
                     selectedFarmer.balance_due > 0
-                      ? 'bg-amber-50 border-amber-200'
-                      : 'bg-white border-stone-200'
+                      ? 'bg-[var(--status-warn-bg)] border-[var(--status-warn-border)]'
+                      : 'bg-[var(--bg-charcoal)] border-[var(--border-subtle)]'
                   }`}
                 >
-                  <div className="text-[10px] uppercase font-semibold text-stone-600">
+                  <div className="text-[10px] uppercase font-semibold text-[var(--text-secondary)]">
                     Agro Item Debt Due
                   </div>
                   <div
                     className={`text-sm font-bold ${
-                      selectedFarmer.balance_due > 0 ? 'text-amber-800' : 'text-stone-700'
+                      selectedFarmer.balance_due > 0
+                        ? 'text-[var(--status-warn-text)]'
+                        : 'text-[var(--text-primary)]'
                     }`}
                   >
                     {formatCurrency(selectedFarmer.balance_due)}
@@ -871,13 +881,13 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
           {/* Multi-Variety Weight & Rate Rows */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wide text-stone-600">
+              <span className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
                 Banana Varieties ({varietyLines.length})
               </span>
               <button
                 type="button"
                 onClick={addVarietyLine}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[var(--accent-soft)] hover:bg-[var(--accent-soft-hover)] text-[var(--accent-emerald)] border border-[var(--border-accent)] text-xs font-semibold cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Another Variety
@@ -890,21 +900,21 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               return (
                 <div
                   key={line.key}
-                  className="bg-stone-50 p-3 rounded-xl border border-stone-200 space-y-2.5"
+                  className="bg-[var(--bg-glass-hover)] p-3.5 rounded-xl border border-[var(--border-subtle)] space-y-2.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase text-stone-500">
+                    <span className="text-[11px] font-bold uppercase text-[var(--text-muted)]">
                       Variety #{idx + 1}
                     </span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-emerald-800">
+                    <div className="flex items-center gap-2 tabular-nums">
+                      <span className="text-xs font-bold text-[var(--accent-emerald)]">
                         {st.netKg} kg • {formatCurrency(st.lineTotal)}
                       </span>
                       {varietyLines.length > 1 && (
                         <button
                           type="button"
                           onClick={() => removeVarietyLine(line.key)}
-                          className="p-1 rounded hover:bg-red-100 text-red-600 cursor-pointer"
+                          className="p-1 rounded-lg hover:bg-[var(--status-danger-bg)] text-[var(--status-danger-text)] cursor-pointer"
                           title="Remove variety line"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -915,7 +925,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
 
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
                         Variety *
                       </label>
                       <select
@@ -925,7 +935,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                             variety: e.target.value === 'Custom' ? '' : e.target.value,
                           })
                         }
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs"
+                        className="glass-select w-full px-2.5 py-1.5 rounded-lg text-xs"
                       >
                         {VARIETIES.map((v) => (
                           <option key={v} value={v}>
@@ -940,13 +950,13 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                           value={line.variety}
                           onChange={(e) => updateVarietyLine(line.key, { variety: e.target.value })}
                           placeholder="Type variety name..."
-                          className="mt-1.5 w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs"
+                          className="glass-input mt-1.5 w-full px-2.5 py-1.5 rounded-lg text-xs"
                         />
                       )}
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
                         Bunches / Crates (opt.)
                       </label>
                       <input
@@ -956,14 +966,14 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                         value={line.bunches}
                         onChange={(e) => updateVarietyLine(line.key, { bunches: e.target.value })}
                         placeholder="e.g. 12"
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs"
+                        className="glass-input w-full px-2.5 py-1.5 rounded-lg text-xs tabular-nums"
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                      <label className="block text-[11px] font-semibold text-[var(--text-muted)] mb-1">
                         Gross Wt (kg, opt.)
                       </label>
                       <input
@@ -975,11 +985,11 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                           updateVarietyLine(line.key, { grossWeight: e.target.value })
                         }
                         placeholder="Optional"
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs"
+                        className="glass-input w-full px-2.5 py-1.5 rounded-lg text-xs tabular-nums"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                      <label className="block text-[11px] font-semibold text-[var(--text-muted)] mb-1">
                         Tare / Stalk (kg)
                       </label>
                       <input
@@ -992,14 +1002,14 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                           updateVarietyLine(line.key, { deductionWeight: e.target.value })
                         }
                         placeholder="0"
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white disabled:bg-stone-100 text-xs"
+                        className="glass-input w-full px-2.5 py-1.5 rounded-lg disabled:opacity-45 text-xs tabular-nums"
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
                         Net Weight (kg) *
                       </label>
                       <input
@@ -1012,15 +1022,15 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                           updateVarietyLine(line.key, { directNetWeight: e.target.value })
                         }
                         placeholder="Enter net kg"
-                        className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold ${
+                        className={`glass-input w-full px-2.5 py-1.5 rounded-lg text-xs font-bold tabular-nums ${
                           st.usingGross
-                            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                            : 'bg-white border-stone-300 text-stone-900'
+                            ? 'border-[var(--border-accent)] text-[var(--accent-emerald)]'
+                            : ''
                         }`}
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                      <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
                         Rate per kg (₹) *
                       </label>
                       <input
@@ -1033,7 +1043,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                           updateVarietyLine(line.key, { ratePerKg: e.target.value })
                         }
                         placeholder="e.g. 28"
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-bold"
+                        className="glass-input w-full px-2.5 py-1.5 rounded-lg text-xs font-bold tabular-nums"
                       />
                     </div>
                   </div>
@@ -1044,17 +1054,17 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
 
           {/* Settlement Mode */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-semibold uppercase tracking-wide text-stone-600">
+            <label className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
               How to settle banana value?
             </label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => setPaymentMethod('BANA_CREDIT')}
-                className={`py-2 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                className={`py-2 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
                   paymentMethod === 'BANA_CREDIT'
-                    ? 'bg-emerald-700 text-white border-emerald-700'
-                    : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'
+                    ? 'bg-[var(--status-success-bg)] text-[var(--status-success-text)] border-[var(--status-success-border)]'
+                    : 'bg-[var(--bg-glass-hover)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 Add to bana_credit
@@ -1063,10 +1073,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                 type="button"
                 disabled={!selectedFarmer || effectiveFarmerDebt <= 0}
                 onClick={() => setPaymentMethod('DEBT_OFFSET')}
-                className={`py-2 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer disabled:opacity-45 ${
+                className={`py-2 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer disabled:opacity-40 transition-all ${
                   paymentMethod === 'DEBT_OFFSET'
-                    ? 'bg-indigo-700 text-white border-indigo-700'
-                    : 'bg-white text-indigo-800 border-indigo-200 hover:bg-indigo-50'
+                    ? 'bg-[var(--status-info-bg)] text-[var(--status-info-text)] border-[var(--status-info-border)]'
+                    : 'bg-[var(--bg-glass-hover)] text-[var(--status-info-text)] border-[var(--border-subtle)] hover:bg-[var(--status-info-bg)]/40'
                 }`}
               >
                 Offset Item Debt First
@@ -1074,10 +1084,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               <button
                 type="button"
                 onClick={() => setPaymentMethod('CASH')}
-                className={`py-2 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                className={`py-2 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
                   paymentMethod === 'CASH'
-                    ? 'bg-stone-800 text-white border-stone-800'
-                    : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-emerald)] border-[var(--border-accent)]'
+                    : 'bg-[var(--bg-glass-hover)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
                 }`}
               >
                 Paid Cash Now
@@ -1085,10 +1095,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               <button
                 type="button"
                 onClick={() => setPaymentMethod('GPAY')}
-                className={`py-2 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                className={`py-2 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
                   paymentMethod === 'GPAY'
-                    ? 'bg-sky-700 text-white border-sky-700'
-                    : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'
+                    ? 'bg-[var(--status-info-bg)] text-[var(--status-info-text)] border-[var(--status-info-border)]'
+                    : 'bg-[var(--bg-glass-hover)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
                 }`}
               >
                 Paid GPay Now
@@ -1096,10 +1106,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               <button
                 type="button"
                 onClick={() => setPaymentMethod('PARTIAL_CASH')}
-                className={`py-1.5 px-2 rounded-lg border text-xs font-medium cursor-pointer ${
+                className={`py-1.5 px-2 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
                   paymentMethod === 'PARTIAL_CASH'
-                    ? 'bg-amber-50 border-amber-500 text-amber-900 font-semibold'
-                    : 'bg-white border-stone-200 text-stone-600'
+                    ? 'bg-[var(--status-warn-bg)] border-[var(--status-warn-border)] text-[var(--status-warn-text)]'
+                    : 'bg-[var(--bg-glass-hover)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                 }`}
               >
                 Partial Cash + Credit
@@ -1107,10 +1117,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               <button
                 type="button"
                 onClick={() => setPaymentMethod('PARTIAL_GPAY')}
-                className={`py-1.5 px-2 rounded-lg border text-xs font-medium cursor-pointer ${
+                className={`py-1.5 px-2 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
                   paymentMethod === 'PARTIAL_GPAY'
-                    ? 'bg-amber-50 border-amber-500 text-amber-900 font-semibold'
-                    : 'bg-white border-stone-200 text-stone-600'
+                    ? 'bg-[var(--status-warn-bg)] border-[var(--status-warn-border)] text-[var(--status-warn-text)]'
+                    : 'bg-[var(--bg-glass-hover)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                 }`}
               >
                 Partial GPay + Credit
@@ -1119,7 +1129,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
 
             {(paymentMethod === 'PARTIAL_CASH' || paymentMethod === 'PARTIAL_GPAY') && (
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                   Cash / GPay Paid Now to Farmer (₹)
                 </label>
                 <input
@@ -1130,7 +1140,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                   value={partialPaid}
                   onChange={(e) => setPartialPaid(e.target.value)}
                   placeholder="Amount paid now"
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm tabular-nums"
                 />
               </div>
             )}
@@ -1140,17 +1150,17 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               paymentMethod !== 'DEBT_OFFSET' &&
               paymentMethod !== 'CASH' &&
               paymentMethod !== 'GPAY' && (
-                <label className="flex items-start gap-2 bg-indigo-50 border border-indigo-200 rounded-xl p-2.5 text-xs text-indigo-900 cursor-pointer">
+                <label className="flex items-start gap-2 bg-[var(--status-info-bg)] border border-[var(--status-info-border)] rounded-xl p-2.5 text-xs text-[var(--text-primary)] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={applyToDebtAlso}
                     onChange={(e) => setApplyToDebtAlso(e.target.checked)}
-                    className="mt-0.5 rounded border-indigo-300 text-indigo-700"
+                    className="mt-0.5 accent-[#00A86B]"
                   />
                   <span>
                     Auto-apply towards {selectedFarmer.name}&apos;s pending item debt (
-                    <strong>{formatCurrency(effectiveFarmerDebt)}</strong>) first, and put leftover into{' '}
-                    <code>bana_credit</code>.
+                    <strong className="tabular-nums">{formatCurrency(effectiveFarmerDebt)}</strong>) first, and put leftover into{' '}
+                    <code className="font-mono">bana_credit</code>.
                   </span>
                 </label>
               )}
@@ -1160,40 +1170,40 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Optional note (grade, quality, vehicle #...)"
-              className="w-full px-3 py-2 rounded-xl border border-stone-300 text-xs"
+              className="glass-input w-full px-3 py-2 rounded-xl text-xs"
             />
           </div>
 
           {/* Calculation Preview */}
-          <div className="bg-stone-50 rounded-xl p-3.5 border border-stone-200 space-y-1 text-xs">
-            <div className="flex justify-between font-bold text-sm text-stone-900">
+          <div className="bg-[var(--bg-glass-hover)] rounded-xl p-3.5 border border-[var(--border-subtle)] space-y-1.5 text-xs tabular-nums">
+            <div className="flex justify-between font-bold text-sm text-[var(--text-primary)]">
               <span>
                 Total Banana Value ({varietyLines.length}{' '}
                 {varietyLines.length > 1 ? 'varieties' : 'variety'} • {computedNetKg} kg)
               </span>
               <span>{formatCurrency(totalValue)}</span>
             </div>
-            <div className="flex justify-between text-stone-600">
+            <div className="flex justify-between text-[var(--text-secondary)]">
               <span>Paid Now (Cash/GPay)</span>
               <span>{formatCurrency(paidNowPreview)}</span>
             </div>
             {offsetPreview > 0 && (
-              <div className="flex justify-between text-indigo-700 font-semibold">
+              <div className="flex justify-between text-[var(--status-info-text)] font-semibold">
                 <span>Applied to Clear Agro Item Debt</span>
                 <span>-{formatCurrency(offsetPreview)}</span>
               </div>
             )}
-            <div className="flex justify-between text-emerald-700 font-semibold">
+            <div className="flex justify-between text-[var(--accent-emerald)] font-semibold">
               <span>Added to Farmer bana_credit</span>
               <span>+{formatCurrency(addedToBanaCredit)}</span>
             </div>
             {selectedFarmer && (
-              <div className="flex justify-between pt-1.5 border-t border-stone-200 text-[11px] font-semibold">
-                <span className="text-emerald-900">
+              <div className="flex justify-between pt-1.5 border-t border-[var(--border-subtle)] text-[11px] font-semibold">
+                <span className="text-[var(--status-success-text)]">
                   New bana_credit:{' '}
                   {formatCurrency(Math.max(0, effectiveFarmerBanaCreditBase + addedToBanaCredit))}
                 </span>
-                <span className="text-amber-800">
+                <span className="text-[var(--status-warn-text)]">
                   New Item Debt: {formatCurrency(Math.max(0, effectiveFarmerDebt - offsetPreview))}
                 </span>
               </div>
@@ -1203,7 +1213,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
           <button
             type="submit"
             disabled={submitting || Boolean(formValidationError)}
-            className="w-full py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold text-sm shadow-sm cursor-pointer"
+            className="w-full py-3 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 disabled:opacity-45 text-white font-semibold text-sm cursor-pointer transition-all"
           >
             {submitting
               ? 'Saving...'
@@ -1216,20 +1226,20 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
         {/* Right: Quick Selected-Farmer Conversion + Recent Receipts & Settlements Log */}
         <div className="xl:col-span-7 space-y-4">
           {selectedFarmer && selectedFarmer.bana_credit > 0 && (
-            <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <GlassCard className="p-4 flex flex-wrap items-center justify-between gap-3 border border-[var(--status-success-border)] bg-[var(--status-success-bg)]">
               <div>
-                <div className="text-xs font-bold text-emerald-950">
+                <div className="text-xs font-bold text-[var(--text-primary)]">
                   {selectedFarmer.name} has{' '}
-                  <span className="text-emerald-800">
+                  <span className="text-[var(--accent-emerald)] tabular-nums">
                     {formatCurrency(selectedFarmer.bana_credit)} bana_credit
                   </span>
                   {selectedFarmer.balance_due > 0 && (
-                    <span className="text-amber-800 ml-1">
+                    <span className="text-[var(--status-warn-text)] ml-1 tabular-nums">
                       &amp; {formatCurrency(selectedFarmer.balance_due)} Item Debt
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-emerald-800/80 mt-0.5">
+                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
                   Quickly convert bana_credit into item debt or pay out Cash/GPay without leaving this page.
                 </p>
               </div>
@@ -1239,7 +1249,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                     type="button"
                     disabled={busyAction}
                     onClick={() => handleConvertBanaCreditToDebt(selectedFarmer, false)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-700 hover:brightness-110 text-white text-xs font-semibold cursor-pointer"
                   >
                     <ArrowRightLeft className="w-3.5 h-3.5" />
                     Convert{' '}
@@ -1253,7 +1263,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                   type="button"
                   disabled={busyAction}
                   onClick={() => handlePayoutBanaCredit(selectedFarmer, 'CASH')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 text-white text-xs font-semibold cursor-pointer"
                 >
                   <Banknote className="w-3.5 h-3.5" />
                   Pay Cash
@@ -1262,24 +1272,24 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                   type="button"
                   disabled={busyAction}
                   onClick={() => handlePayoutBanaCredit(selectedFarmer, 'GPAY')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-700 hover:brightness-110 text-white text-xs font-semibold cursor-pointer"
                 >
                   <Smartphone className="w-3.5 h-3.5" />
                   Pay GPay
                 </button>
               </div>
-            </div>
+            </GlassCard>
           )}
 
-          <div className="bg-white rounded-2xl border border-stone-200 p-2 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+          <GlassCard className="p-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
                 onClick={() => setRightTab('receipts')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer border ${
                   rightTab === 'receipts'
-                    ? 'bg-emerald-700 text-white'
-                    : 'text-stone-600 hover:bg-stone-100'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-emerald)] border-[var(--border-accent)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-glass-hover)] border-transparent'
                 }`}
               >
                 Recent Weight Bills ({intakes.length})
@@ -1287,10 +1297,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               <button
                 type="button"
                 onClick={() => setRightTab('settlements')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer border ${
                   rightTab === 'settlements'
-                    ? 'bg-emerald-700 text-white'
-                    : 'text-stone-600 hover:bg-stone-100'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-emerald)] border-[var(--border-accent)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-glass-hover)] border-transparent'
                 }`}
               >
                 Conversions &amp; Payouts Log ({settlements.length})
@@ -1299,69 +1309,73 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
             <button
               type="button"
               onClick={() => setModuleTab('search')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-semibold text-stone-800 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-glass-hover)] hover:bg-[var(--accent-soft)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
             >
-              <Search className="w-3.5 h-3.5 text-emerald-700" />
+              <Search className="w-3.5 h-3.5 text-[var(--accent-emerald)]" />
               Search by Bill ID / Name / Date
             </button>
-          </div>
+          </GlassCard>
 
           {rightTab === 'receipts' && (
-            <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
-              <div className="px-5 py-3.5 border-b border-stone-200 flex items-center justify-between gap-3">
-                <h2 className="font-semibold text-stone-900 text-sm">Recent Banana Intake Bills</h2>
-                <span className="text-xs text-stone-400">Latest entries</span>
+            <GlassCard className="overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+                <h2 className="font-semibold text-[var(--text-primary)] text-sm">
+                  Recent Banana Intake Bills
+                </h2>
+                <span className="text-xs text-[var(--text-muted)]">Latest entries</span>
               </div>
-              <div className="divide-y divide-stone-100 max-h-[64vh] overflow-y-auto">
+              <div className="divide-y divide-[var(--border-subtle)] max-h-[64vh] overflow-y-auto">
                 {loading ? (
-                  <div className="p-8 text-center text-sm text-stone-500">Loading recent bills...</div>
-                ) : intakes.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-stone-500">
-                    No banana weight bills recorded yet.
+                  <div className="p-8 text-center text-sm text-[var(--text-muted)]">
+                    Loading recent bills...
                   </div>
+                ) : intakes.length === 0 ? (
+                  <EmptyState
+                    icon={<Scale className="w-5 h-5" />}
+                    title="No banana bills yet"
+                    description="Create a banana weight receipt on the left to start tracking."
+                  />
                 ) : (
                   intakes.map((item) => (
                     <div
                       key={item.id}
                       onClick={() => setReceiptModal(item)}
-                      className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-stone-50 cursor-pointer"
+                      className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-[var(--bg-glass-hover)] cursor-pointer transition-colors"
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-stone-900">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-[var(--text-primary)]">
                             {item.receipt_no}
                           </span>
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
-                            {item.variety}
-                          </span>
+                          <StatusBadge tone="success" label={item.variety} />
                         </div>
-                        <div className="text-xs font-medium text-stone-800 mt-0.5">
+                        <div className="text-xs font-medium text-[var(--text-primary)] mt-1">
                           {item.customer_name} ({item.customer_phone})
                         </div>
-                        <div className="text-[11px] text-stone-500">
+                        <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
                           Bill Date: {item.bill_date} • <strong>{item.net_weight_kg} kg</strong> @{' '}
                           {formatCurrency(item.rate_per_kg)}/kg
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-3 tabular-nums">
                         <div className="text-right">
-                          <div className="font-bold text-sm text-stone-900">
+                          <div className="font-bold text-sm text-[var(--text-primary)]">
                             {formatCurrency(item.total_amount)}
                           </div>
                           <div className="text-[11px] space-x-1.5">
                             {item.offset_to_debt > 0 && (
-                              <span className="text-indigo-700 font-semibold">
+                              <span className="text-[var(--status-info-text)] font-semibold">
                                 Debt: -{formatCurrency(item.offset_to_debt)}
                               </span>
                             )}
                             {item.credited_amount > 0 && (
-                              <span className="text-emerald-700 font-semibold">
+                              <span className="text-[var(--accent-emerald)] font-semibold">
                                 +Cr: {formatCurrency(item.credited_amount)}
                               </span>
                             )}
                             {item.paid_now > 0 && (
-                              <span className="text-stone-600">
+                              <span className="text-[var(--text-secondary)]">
                                 Paid: {formatCurrency(item.paid_now)}
                               </span>
                             )}
@@ -1374,7 +1388,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                               e.stopPropagation();
                               startEditingBill(item);
                             }}
-                            className="p-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 cursor-pointer"
+                            className="p-2 rounded-lg bg-[var(--status-warn-bg)] border border-[var(--status-warn-border)] text-[var(--status-warn-text)] hover:brightness-110 cursor-pointer"
                             title="Edit Bill"
                           >
                             <Edit3 className="w-4 h-4" />
@@ -1385,7 +1399,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                               e.stopPropagation();
                               setReceiptModal(item);
                             }}
-                            className="p-2 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 cursor-pointer"
+                            className="p-2 rounded-lg bg-[var(--bg-glass-hover)] hover:bg-[var(--accent-soft)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-emerald)] cursor-pointer"
                             title="View / Print / Download Receipt PDF"
                           >
                             <Printer className="w-4 h-4" />
@@ -1396,56 +1410,59 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                   ))
                 )}
               </div>
-            </div>
+            </GlassCard>
           )}
 
           {rightTab === 'settlements' && (
-            <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
-              <div className="px-5 py-3.5 border-b border-stone-200">
-                <h2 className="font-semibold text-stone-900 text-sm">
+            <GlassCard className="overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[var(--border-subtle)]">
+                <h2 className="font-semibold text-[var(--text-primary)] text-sm">
                   Banana Settlement &amp; Debt Conversion Log
                 </h2>
               </div>
-              <div className="divide-y divide-stone-100 max-h-[68vh] overflow-y-auto">
+              <div className="divide-y divide-[var(--border-subtle)] max-h-[68vh] overflow-y-auto">
                 {settlements.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-stone-500">
-                    No conversions or payouts recorded yet.
-                  </div>
+                  <EmptyState
+                    icon={<ArrowRightLeft className="w-5 h-5" />}
+                    title="No settlements logged yet"
+                    description="Debt conversions and farmer payouts will appear here."
+                  />
                 ) : (
                   settlements.map((s) => (
                     <div key={s.id} className="p-4 flex items-center justify-between gap-3">
                       <div>
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        <div className="flex flex-wrap items-center gap-2">
+                          <StatusBadge
+                            tone={s.settlement_type === 'DEBT_OFFSET' ? 'info' : 'success'}
+                            label={
                               s.settlement_type === 'DEBT_OFFSET'
-                                ? 'bg-indigo-100 text-indigo-800'
-                                : 'bg-emerald-100 text-emerald-800'
-                            }`}
-                          >
-                            {s.settlement_type === 'DEBT_OFFSET'
-                              ? 'bana_credit → Item Debt'
-                              : s.settlement_type === 'GPAY_PAYOUT'
-                                ? 'GPay Payout'
-                                : 'Cash Payout'}
-                          </span>
-                          <span className="text-xs font-semibold text-stone-900">
+                                ? 'bana_credit → Item Debt'
+                                : s.settlement_type === 'GPAY_PAYOUT'
+                                  ? 'GPay Payout'
+                                  : 'Cash Payout'
+                            }
+                          />
+                          <span className="text-xs font-semibold text-[var(--text-primary)]">
                             {s.customer_name} ({s.customer_phone})
                           </span>
                         </div>
-                        <div className="text-[11px] text-stone-500 mt-0.5">
+                        <div className="text-[11px] text-[var(--text-muted)] mt-1">
                           {formatDateTime(s.created_at)}
                         </div>
-                        {s.note && <div className="text-xs text-stone-600 mt-0.5">{s.note}</div>}
+                        {s.note && (
+                          <div className="text-xs text-[var(--text-secondary)] mt-0.5">
+                            {s.note}
+                          </div>
+                        )}
                       </div>
-                      <div className="font-bold text-sm text-stone-900">
+                      <div className="font-bold text-sm text-[var(--text-primary)] tabular-nums">
                         {formatCurrency(s.amount)}
                       </div>
                     </div>
                   ))
                 )}
               </div>
-            </div>
+            </GlassCard>
           )}
         </div>
       </div>
@@ -1453,29 +1470,31 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
 
       {/* Add Farmer Modal (shared DB) */}
       {showNewFarmer && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4 max-h-[92vh] overflow-y-auto">
-            <h3 className="text-lg font-bold text-stone-900">Add Farmer (Shared Database)</h3>
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel-elevated rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4 max-h-[92vh] overflow-y-auto">
+            <h3 className="text-lg font-bold text-[var(--text-primary)]">
+              Add Farmer (Shared Database)
+            </h3>
             {newError && (
-              <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-sm">
+              <div className="bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] text-[var(--status-danger-text)] px-3 py-2 rounded-xl text-sm">
                 {newError}
               </div>
             )}
             {newMatches.length > 0 && (
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-1.5">
-                <div className="text-xs font-semibold text-amber-900">
+              <div className="bg-[var(--status-warn-bg)] border border-[var(--status-warn-border)] rounded-xl p-3 space-y-1.5">
+                <div className="text-xs font-semibold text-[var(--status-warn-text)]">
                   Farmer already exists in database — select to reuse without duplication:
                 </div>
                 {newMatches.slice(0, 3).map((m) => (
                   <div
                     key={m.id}
-                    className="flex items-center justify-between gap-2 bg-white rounded-lg px-2.5 py-1.5 border border-amber-200 text-xs"
+                    className="flex items-center justify-between gap-2 bg-[var(--bg-charcoal)] rounded-lg px-2.5 py-1.5 border border-[var(--border-subtle)] text-xs"
                   >
                     <div className="min-w-0">
-                      <div className="font-semibold text-stone-900 truncate">
+                      <div className="font-semibold text-[var(--text-primary)] truncate">
                         {m.name} ({m.match_reason})
                       </div>
-                      <div className="text-[11px] text-stone-500 truncate">
+                      <div className="text-[11px] text-[var(--text-muted)] truncate font-mono">
                         {m.phone}
                         {m.farmer_id ? ` • ID: ${m.farmer_id}` : ''}
                       </div>
@@ -1487,7 +1506,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                         setFarmerSearch(m.name);
                         setShowNewFarmer(false);
                       }}
-                      className="px-2.5 py-1 rounded-md bg-emerald-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-[var(--accent-forest)] text-white text-[11px] font-semibold shrink-0 cursor-pointer"
                     >
                       Use Farmer
                     </button>
@@ -1498,19 +1517,21 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
 
             <form onSubmit={handleCreateFarmer} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Full Name *</label>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  Full Name *
+                </label>
                 <input
                   type="text"
                   required
                   minLength={2}
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm"
                   placeholder="Farmer full name"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                   Mobile Number *
                 </label>
                 <input
@@ -1520,19 +1541,15 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                   required
                   value={newPhone}
                   onChange={(e) => setNewPhone(e.target.value)}
-                  className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
-                    newPhone.trim()
-                      ? newPhoneCheck.valid
-                        ? 'border-emerald-400 focus:ring-emerald-600'
-                        : 'border-red-300 focus:ring-red-500'
-                      : 'border-stone-300 focus:ring-emerald-600'
-                  }`}
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm font-mono"
                   placeholder="10-digit mobile number"
                 />
                 {newPhone.trim() && (
                   <div
                     className={`mt-1 flex items-center gap-1 text-xs font-medium ${
-                      newPhoneCheck.valid ? 'text-emerald-700' : 'text-red-600'
+                      newPhoneCheck.valid
+                        ? 'text-[var(--status-success-text)]'
+                        : 'text-[var(--status-danger-text)]'
                     }`}
                   >
                     {newPhoneCheck.valid ? (
@@ -1551,7 +1568,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                     Aadhaar Number
                   </label>
                   <input
@@ -1560,42 +1577,44 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                     maxLength={14}
                     value={newAadhaar}
                     onChange={(e) => setNewAadhaar(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                    className="glass-input w-full px-3 py-2 rounded-xl text-sm font-mono"
                     placeholder="12-digit Aadhaar"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                     Farmer ID
                   </label>
                   <input
                     type="text"
                     value={newFarmerId}
                     onChange={(e) => setNewFarmerId(e.target.value.toUpperCase())}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm uppercase"
+                    className="glass-input w-full px-3 py-2 rounded-xl text-sm uppercase font-mono"
                     placeholder="e.g. FM-1024"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                   Address / Village
                 </label>
                 <input
                   type="text"
                   value={newAddress}
                   onChange={(e) => setNewAddress(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm"
                   placeholder="Village, taluk, landmark..."
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Notes</label>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  Notes
+                </label>
                 <input
                   type="text"
                   value={newNotes}
                   onChange={(e) => setNewNotes(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm"
                   placeholder="Banana variety / farm remark"
                 />
               </div>
@@ -1603,14 +1622,14 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                 <button
                   type="button"
                   onClick={() => setShowNewFarmer(false)}
-                  className="px-4 py-2 rounded-xl border border-stone-300 text-sm font-medium text-stone-700 cursor-pointer"
+                  className="px-4 py-2 rounded-xl border border-[var(--border-subtle)] text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={creatingFarmer}
-                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
                 >
                   {creatingFarmer ? 'Saving...' : 'Save Farmer'}
                 </button>
@@ -1622,18 +1641,20 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
 
       {/* Structured Banana Receipt Modal (matches PDF + Print) */}
       {receiptModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-stone-200 bg-stone-50">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel-elevated rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-4 border-b border-[var(--border-subtle)]">
               <div>
-                <h3 className="font-semibold text-stone-900">Banana Weight Receipt</h3>
-                <p className="text-xs text-stone-500 font-mono">{receiptModal.receipt_no}</p>
+                <h3 className="font-semibold text-[var(--text-primary)]">Banana Weight Receipt</h3>
+                <p className="text-xs text-[var(--text-muted)] font-mono">
+                  {receiptModal.receipt_no}
+                </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => startEditingBill(receiptModal)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100 text-sm font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] text-[var(--status-warn-text)] hover:brightness-110 text-sm font-semibold cursor-pointer"
                 >
                   <Edit3 className="w-4 h-4" />
                   Edit Bill
@@ -1641,7 +1662,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                 <button
                   type="button"
                   onClick={() => exportBananaReceiptPdf({ intake: receiptModal, settings })}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-emerald-700 text-emerald-800 hover:bg-emerald-50 text-sm font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--border-accent)] bg-[var(--accent-soft)] text-[var(--accent-emerald)] hover:bg-[var(--accent-soft-hover)] text-sm font-semibold cursor-pointer"
                 >
                   <FileDown className="w-4 h-4" />
                   Download PDF
@@ -1649,7 +1670,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium cursor-pointer"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 text-white text-sm font-semibold cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
                   Print
@@ -1657,7 +1678,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                 <button
                   type="button"
                   onClick={() => setReceiptModal(null)}
-                  className="p-2 rounded-xl hover:bg-stone-200 text-stone-600 cursor-pointer"
+                  className="p-2 rounded-xl hover:bg-[var(--bg-glass-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                   aria-label="Close receipt"
                 >
                   <X className="w-5 h-5" />
@@ -1665,10 +1686,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               </div>
             </div>
 
-            <div className="overflow-y-auto p-6 bg-stone-100/60">
+            <div className="overflow-y-auto p-6 bg-[var(--bg-deep)]/60">
               <div
                 id="printable-invoice"
-                className="border border-stone-200 rounded-xl overflow-hidden bg-white shadow-xs"
+                className="border border-stone-200 rounded-xl overflow-hidden bg-white text-stone-900 shadow-xs"
               >
                 <div className="bg-emerald-800 text-white px-6 py-5 flex flex-wrap justify-between gap-4">
                   <div>

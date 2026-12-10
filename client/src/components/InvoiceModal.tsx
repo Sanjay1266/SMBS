@@ -13,18 +13,18 @@ export function InvoiceModal({ sale, settings, onClose }: InvoiceModalProps) {
   const shopName = settings?.shop_name || 'Sri Murugan Agro Agencies';
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-stone-200 bg-stone-50">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="glass-panel-elevated rounded-2xl shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-[var(--border-subtle)]">
           <div>
-            <h3 className="font-semibold text-stone-900">Sale Invoice</h3>
-            <p className="text-xs text-stone-500 font-mono">{sale.invoice_no}</p>
+            <h3 className="font-semibold text-[var(--text-primary)]">Sale Invoice</h3>
+            <p className="text-xs text-[var(--text-muted)] font-mono">{sale.invoice_no}</p>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => exportInvoicePdf({ sale, settings })}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-emerald-700 text-emerald-800 hover:bg-emerald-50 text-sm font-semibold cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--border-accent)] bg-[var(--accent-soft)] text-[var(--accent-emerald)] hover:bg-[var(--accent-soft-hover)] text-sm font-semibold cursor-pointer transition-all"
             >
               <FileDown className="w-4 h-4" />
               Download PDF
@@ -32,7 +32,7 @@ export function InvoiceModal({ sale, settings, onClose }: InvoiceModalProps) {
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 text-white text-sm font-semibold cursor-pointer transition-all"
             >
               <Printer className="w-4 h-4" />
               Print Bill
@@ -40,7 +40,7 @@ export function InvoiceModal({ sale, settings, onClose }: InvoiceModalProps) {
             <button
               type="button"
               onClick={onClose}
-              className="p-2 rounded-xl hover:bg-stone-200 text-stone-600 cursor-pointer"
+              className="p-2 rounded-xl hover:bg-[var(--bg-glass-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
               aria-label="Close invoice"
             >
               <X className="w-5 h-5" />
@@ -48,7 +48,7 @@ export function InvoiceModal({ sale, settings, onClose }: InvoiceModalProps) {
           </div>
         </div>
 
-        <div className="overflow-y-auto p-6 bg-stone-100/60">
+        <div className="overflow-y-auto p-6 bg-[var(--bg-deep)]/60">
           <div
             id="printable-invoice"
             className="border border-stone-200 rounded-xl overflow-hidden bg-white shadow-xs"

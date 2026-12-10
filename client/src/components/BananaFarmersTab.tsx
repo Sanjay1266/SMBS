@@ -27,6 +27,7 @@ import type {
   Customer,
   CustomerMatch,
 } from '../types';
+import { EmptyState, GlassCard, StatusBadge } from './ui/GlassPrimitives';
 
 interface BananaFarmersTabProps {
   realtimeEvent: RealtimeChangeEvent | null;
@@ -216,36 +217,40 @@ export function BananaFarmersTab({
   return (
     <div className="space-y-5">
       {/* Totals Summary Bar + Add New Farmer Button */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-4 flex flex-wrap items-center justify-between gap-4 shadow-xs">
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-2">
-            <Users className="w-5 h-5 text-emerald-700" />
+      <GlassCard className="p-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-4 tabular-nums">
+          <div className="flex items-center gap-2.5">
+            <Users className="w-5 h-5 text-[var(--accent-emerald)]" />
             <div>
-              <div className="text-xs font-semibold uppercase text-stone-500">Total Farmers</div>
-              <div className="text-lg font-bold text-stone-900">
+              <div className="text-xs font-semibold uppercase text-[var(--text-muted)]">
+                Total Farmers
+              </div>
+              <div className="text-lg font-bold text-[var(--text-primary)]">
                 {totals?.total_farmers ?? 0}{' '}
-                <span className="text-xs font-medium text-stone-500">
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
                   ({totals?.farmers_with_bills ?? 0} with banana bills)
                 </span>
               </div>
             </div>
           </div>
-          <div className="h-8 w-px bg-stone-200 hidden sm:block" />
+          <div className="h-8 w-px bg-[var(--border-subtle)] hidden sm:block" />
           <div>
-            <div className="text-xs font-semibold uppercase text-stone-500">Total Banana Bills</div>
-            <div className="text-lg font-bold text-stone-900">
+            <div className="text-xs font-semibold uppercase text-[var(--text-muted)]">
+              Total Banana Bills
+            </div>
+            <div className="text-lg font-bold text-[var(--text-primary)]">
               {totals?.total_banana_bills ?? 0}{' '}
-              <span className="text-xs font-medium text-stone-500">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
                 ({totals?.total_banana_kg ?? 0} kg)
               </span>
             </div>
           </div>
-          <div className="h-8 w-px bg-stone-200 hidden sm:block" />
+          <div className="h-8 w-px bg-[var(--border-subtle)] hidden sm:block" />
           <div>
-            <div className="text-xs font-semibold uppercase text-emerald-800">
+            <div className="text-xs font-semibold uppercase text-[var(--accent-emerald)]">
               Total bana_credit
             </div>
-            <div className="text-lg font-bold text-emerald-800">
+            <div className="text-lg font-bold text-[var(--accent-emerald)]">
               {formatCurrency(totals?.total_bana_credit ?? 0)}
             </div>
           </div>
@@ -257,20 +262,20 @@ export function BananaFarmersTab({
             setFormError('');
             setShowAddForm((v) => !v);
           }}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold cursor-pointer"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 text-white text-sm font-semibold cursor-pointer"
         >
           <UserPlus className="w-4 h-4" />
           {showAddForm ? 'Close Add Farmer Form' : 'Add New Farmer / User'}
         </button>
-      </div>
+      </GlassCard>
 
       {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm">
+        <div className="bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] text-[var(--status-danger-text)] px-4 py-3 rounded-xl text-sm">
           {error}
         </div>
       )}
       {formSuccess && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-sm flex items-center gap-2">
+        <div className="bg-[var(--status-success-bg)] border border-[var(--status-success-border)] text-[var(--status-success-text)] px-4 py-3 rounded-xl text-sm flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{formSuccess}</span>
         </div>
@@ -278,210 +283,217 @@ export function BananaFarmersTab({
 
       {/* Inline Add New Farmer Form */}
       {showAddForm && (
-        <form
-          onSubmit={handleAddFarmerSubmit}
-          className="bg-white rounded-2xl border border-emerald-300 p-5 space-y-4 shadow-xs"
-        >
-          <div className="flex items-center justify-between border-b border-stone-200 pb-2.5">
-            <h3 className="font-bold text-stone-900 text-sm">
-              Register New Farmer / User (Saved in Shared Database)
-            </h3>
-          </div>
-
-          {formError && (
-            <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-sm">
-              {formError}
+        <GlassCard className="p-5 border border-[var(--border-accent)]">
+          <form onSubmit={handleAddFarmerSubmit} className="space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
+              <h3 className="font-bold text-[var(--text-primary)] text-sm">
+                Register New Farmer / User (Saved in Shared Database)
+              </h3>
             </div>
-          )}
 
-          {matches.length > 0 && (
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-1.5">
-              <div className="text-xs font-semibold text-amber-900">
-                Matching farmer already in database — click to view their existing bills instead:
+            {formError && (
+              <div className="bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] text-[var(--status-danger-text)] px-3 py-2 rounded-xl text-sm">
+                {formError}
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                {matches.slice(0, 4).map((m) => (
-                  <div
-                    key={m.id}
-                    className="flex items-center justify-between gap-2 bg-white rounded-lg px-2.5 py-1.5 border border-amber-200 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-semibold text-stone-900 truncate">
-                        {m.name} ({m.match_reason})
-                      </div>
-                      <div className="text-[11px] text-stone-500 truncate">
-                        {m.phone}
-                        {m.farmer_id ? ` • ID: ${m.farmer_id}` : ''}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedFarmerId(m.id);
-                        setShowAddForm(false);
-                      }}
-                      className="px-2.5 py-1 rounded-md bg-emerald-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
-                    >
-                      Open Farmer
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+            )}
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Full Name *</label>
-              <input
-                type="text"
-                required
-                minLength={2}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                placeholder="Farmer full name"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Mobile Number *
-              </label>
-              <input
-                type="tel"
-                inputMode="numeric"
-                maxLength={14}
-                required
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
-                  phone.trim()
-                    ? phoneCheck.valid
-                      ? 'border-emerald-400 focus:ring-emerald-600'
-                      : 'border-red-300 focus:ring-red-500'
-                    : 'border-stone-300 focus:ring-emerald-600'
-                }`}
-                placeholder="10-digit mobile number"
-              />
-              {phone.trim() && (
-                <div
-                  className={`mt-1 flex items-center gap-1 text-[11px] font-medium ${
-                    phoneCheck.valid ? 'text-emerald-700' : 'text-red-600'
-                  }`}
-                >
-                  {phoneCheck.valid ? (
-                    <>
-                      <CheckCircle2 className="w-3 h-3 shrink-0" />
-                      <span>Verified ({phoneCheck.normalized})</span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertCircle className="w-3 h-3 shrink-0" />
-                      <span>{phoneCheck.error}</span>
-                    </>
-                  )}
+            {matches.length > 0 && (
+              <div className="bg-[var(--status-warn-bg)] border border-[var(--status-warn-border)] rounded-xl p-3 space-y-1.5">
+                <div className="text-xs font-semibold text-[var(--status-warn-text)]">
+                  Matching farmer already in database — click to view their existing bills instead:
                 </div>
-              )}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {matches.slice(0, 4).map((m) => (
+                    <div
+                      key={m.id}
+                      className="flex items-center justify-between gap-2 bg-[var(--bg-charcoal)] rounded-lg px-2.5 py-1.5 border border-[var(--border-subtle)] text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[var(--text-primary)] truncate">
+                          {m.name} ({m.match_reason})
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)] truncate font-mono">
+                          {m.phone}
+                          {m.farmer_id ? ` • ID: ${m.farmer_id}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedFarmerId(m.id);
+                          setShowAddForm(false);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[var(--accent-forest)] text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                      >
+                        Open Farmer
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  Full Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm"
+                  placeholder="Farmer full name"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  Mobile Number *
+                </label>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={14}
+                  required
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm font-mono"
+                  placeholder="10-digit mobile number"
+                />
+                {phone.trim() && (
+                  <div
+                    className={`mt-1 flex items-center gap-1 text-[11px] font-medium ${
+                      phoneCheck.valid
+                        ? 'text-[var(--status-success-text)]'
+                        : 'text-[var(--status-danger-text)]'
+                    }`}
+                  >
+                    {phoneCheck.valid ? (
+                      <>
+                        <CheckCircle2 className="w-3 h-3 shrink-0" />
+                        <span>Verified ({phoneCheck.normalized})</span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertCircle className="w-3 h-3 shrink-0" />
+                        <span>{phoneCheck.error}</span>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  Farmer ID
+                </label>
+                <input
+                  type="text"
+                  value={farmerIdCode}
+                  onChange={(e) => setFarmerIdCode(e.target.value.toUpperCase())}
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm uppercase font-mono"
+                  placeholder="e.g. FM-1024"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  Aadhaar Card Number
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={14}
+                  value={aadhaar}
+                  onChange={(e) => setAadhaar(e.target.value)}
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm font-mono"
+                  placeholder="12-digit Aadhaar"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  Village / Address
+                </label>
+                <input
+                  type="text"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm"
+                  placeholder="Village, street, landmark"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  Notes
+                </label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="glass-input w-full px-3 py-2 rounded-xl text-sm"
+                  placeholder="Banana farm / variety note"
+                />
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Farmer ID</label>
-              <input
-                type="text"
-                value={farmerIdCode}
-                onChange={(e) => setFarmerIdCode(e.target.value.toUpperCase())}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm uppercase"
-                placeholder="e.g. FM-1024"
-              />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                className="px-4 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingFarmer}
+                className="px-4 py-2 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+              >
+                {savingFarmer ? 'Saving Farmer...' : 'Save Farmer to Database'}
+              </button>
             </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Aadhaar Card Number
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={14}
-                value={aadhaar}
-                onChange={(e) => setAadhaar(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                placeholder="12-digit Aadhaar"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Village / Address
-              </label>
-              <input
-                type="text"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                placeholder="Village, street, landmark"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Notes</label>
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                placeholder="Banana farm / variety note"
-              />
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowAddForm(false)}
-              className="px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold text-stone-700 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={savingFarmer}
-              className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-            >
-              {savingFarmer ? 'Saving Farmer...' : 'Save Farmer to Database'}
-            </button>
-          </div>
-        </form>
+          </form>
+        </GlassCard>
       )}
 
       {/* Split Directory: All Farmers Left + Selected Farmer's Banana Bills & Conversions Right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
-          <div className="p-4 border-b border-stone-200 space-y-2">
+        <GlassCard className="lg:col-span-5 overflow-hidden">
+          <div className="p-4 border-b border-[var(--border-subtle)] space-y-2">
             <div className="flex gap-2">
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search farmer name, phone, Farmer ID, Aadhaar..."
-                className="flex-1 px-3 py-2 rounded-xl border border-stone-300 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className="glass-input flex-1 px-3 py-2 rounded-xl text-xs"
               />
               <button
                 type="button"
                 onClick={() => loadDirectory()}
-                className="px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-semibold text-stone-700 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-[var(--bg-glass-hover)] hover:bg-[var(--accent-soft)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
               >
                 Find
               </button>
             </div>
           </div>
 
-          <div className="divide-y divide-stone-100 max-h-[68vh] overflow-y-auto">
+          <div className="divide-y divide-[var(--border-subtle)] max-h-[68vh] overflow-y-auto">
             {loadingList ? (
-              <div className="p-6 text-sm text-stone-500 text-center">Loading farmers...</div>
+              <div className="p-6 text-sm text-[var(--text-muted)] text-center">
+                Loading farmers...
+              </div>
             ) : !directory || directory.farmers.length === 0 ? (
-              <div className="p-6 text-sm text-stone-500 text-center">No farmers found.</div>
+              <EmptyState
+                icon={<Users className="w-5 h-5" />}
+                title="No farmers found"
+                description="Add a new farmer or broaden your search query."
+              />
             ) : (
               directory.farmers.map((f) => {
                 const isSelected = f.id === selectedFarmerId;
@@ -495,33 +507,33 @@ export function BananaFarmersTab({
                     }}
                     className={`w-full p-4 text-left transition cursor-pointer ${
                       isSelected
-                        ? 'bg-emerald-50/80 border-l-4 border-l-emerald-700'
-                        : 'hover:bg-stone-50'
+                        ? 'bg-[var(--accent-soft)] border-l-4 border-l-[var(--accent-emerald)]'
+                        : 'hover:bg-[var(--bg-glass-hover)]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="font-semibold text-stone-900 text-sm truncate">
+                        <div className="font-semibold text-[var(--text-primary)] text-sm truncate">
                           {f.name}
                         </div>
-                        <div className="text-xs text-stone-500 mt-0.5">
+                        <div className="text-xs text-[var(--text-muted)] mt-0.5 font-mono">
                           {f.phone}
                           {f.farmer_id ? ` • ${f.farmer_id}` : ''}
                         </div>
                         <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px] font-semibold">
-                          <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700 border border-stone-200">
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--bg-glass-hover)] text-[var(--text-secondary)] border border-[var(--border-subtle)] tabular-nums">
                             {f.banana_bill_count} banana bills ({f.banana_total_kg} kg)
                           </span>
                         </div>
                       </div>
-                      <div className="text-right shrink-0 space-y-1">
+                      <div className="text-right shrink-0 space-y-1 tabular-nums">
                         {f.bana_credit > 0 && (
-                          <div className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                          <div className="px-2 py-0.5 rounded-full bg-[var(--status-success-bg)] border border-[var(--status-success-border)] text-[var(--status-success-text)] text-[11px] font-bold">
                             Cr: {formatCurrency(f.bana_credit)}
                           </div>
                         )}
                         {f.balance_due > 0 && (
-                          <div className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[11px] font-bold">
+                          <div className="px-2 py-0.5 rounded-full bg-[var(--status-warn-bg)] border border-[var(--status-warn-border)] text-[var(--status-warn-text)] text-[11px] font-bold">
                             Debt: {formatCurrency(f.balance_due)}
                           </div>
                         )}
@@ -532,25 +544,25 @@ export function BananaFarmersTab({
               })
             )}
           </div>
-        </div>
+        </GlassCard>
 
         <div className="lg:col-span-7 space-y-4">
           {!selectedFarmerId || !farmerDetail ? (
-            <div className="bg-white rounded-2xl border border-stone-200 p-10 text-center text-sm text-stone-500">
+            <GlassCard className="p-10 text-center text-sm text-[var(--text-muted)]">
               {loadingDetail
                 ? 'Loading farmer banana ledger & bills...'
                 : 'Select a farmer on the left to inspect all banana bills and convert bana_credit to debt.'}
-            </div>
+            </GlassCard>
           ) : (
             <>
               {/* Selected Farmer Profile & Dual Ledger */}
-              <div className="bg-white rounded-2xl border border-stone-200 p-5 space-y-4 shadow-xs">
+              <GlassCard className="p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h2 className="text-xl font-bold text-stone-900">
+                    <h2 className="text-xl font-bold text-[var(--text-primary)]">
                       {farmerDetail.farmer.name}
                     </h2>
-                    <div className="text-xs text-stone-600 mt-1 space-x-3">
+                    <div className="text-xs text-[var(--text-secondary)] mt-1 space-x-3 font-mono">
                       <span>Ph: {farmerDetail.farmer.phone}</span>
                       {farmerDetail.farmer.farmer_id && (
                         <span>Farmer ID: {farmerDetail.farmer.farmer_id}</span>
@@ -560,34 +572,36 @@ export function BananaFarmersTab({
                       )}
                     </div>
                     {farmerDetail.farmer.address && (
-                      <div className="text-xs text-stone-500 mt-0.5">
+                      <div className="text-xs text-[var(--text-muted)] mt-1">
                         {farmerDetail.farmer.address}
                       </div>
                     )}
                   </div>
 
-                  <div className="flex flex-wrap gap-2 text-right">
-                    <div className="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200">
-                      <div className="text-[10px] uppercase font-bold text-emerald-800">
+                  <div className="flex flex-wrap gap-2 text-right tabular-nums">
+                    <div className="px-3.5 py-2 rounded-xl bg-[var(--status-success-bg)] border border-[var(--status-success-border)]">
+                      <div className="text-[10px] uppercase font-bold text-[var(--status-success-text)]">
                         bana_credit Payable
                       </div>
-                      <div className="text-lg font-bold text-emerald-900">
+                      <div className="text-lg font-bold text-[var(--accent-emerald)]">
                         {formatCurrency(farmerDetail.farmer.bana_credit)}
                       </div>
                     </div>
                     <div
                       className={`px-3.5 py-2 rounded-xl border ${
                         farmerDetail.farmer.balance_due > 0
-                          ? 'bg-amber-50 border-amber-200'
-                          : 'bg-stone-50 border-stone-200'
+                          ? 'bg-[var(--status-warn-bg)] border-[var(--status-warn-border)]'
+                          : 'bg-[var(--bg-glass-hover)] border-[var(--border-subtle)]'
                       }`}
                     >
-                      <div className="text-[10px] uppercase font-bold text-stone-600">
+                      <div className="text-[10px] uppercase font-bold text-[var(--text-secondary)]">
                         Item Debt Due
                       </div>
                       <div
                         className={`text-lg font-bold ${
-                          farmerDetail.farmer.balance_due > 0 ? 'text-amber-800' : 'text-stone-700'
+                          farmerDetail.farmer.balance_due > 0
+                            ? 'text-[var(--status-warn-text)]'
+                            : 'text-[var(--text-primary)]'
                         }`}
                       >
                         {formatCurrency(farmerDetail.farmer.balance_due)}
@@ -598,7 +612,7 @@ export function BananaFarmersTab({
 
                 {/* Quick Conversion / Payout Controls */}
                 {farmerDetail.farmer.bana_credit > 0 && (
-                  <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5 space-y-2.5">
+                  <div className="bg-[var(--status-success-bg)] border border-[var(--status-success-border)] rounded-xl p-3.5 space-y-2.5">
                     {farmerDetail.farmer.balance_due > 0 && (
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
@@ -606,7 +620,7 @@ export function BananaFarmersTab({
                             type="button"
                             disabled={busyAction}
                             onClick={() => onConvertCreditToDebt(farmerDetail.farmer)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-700 hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                           >
                             <ArrowRightLeft className="w-3.5 h-3.5" />
                             Convert{' '}
@@ -631,7 +645,7 @@ export function BananaFarmersTab({
                               );
                               setShowPartialConvert((v) => !v);
                             }}
-                            className="text-xs font-medium text-indigo-800 underline cursor-pointer"
+                            className="text-xs font-medium text-[var(--status-info-text)] underline cursor-pointer"
                           >
                             {showPartialConvert ? 'Cancel partial' : 'Custom amount?'}
                           </button>
@@ -640,7 +654,7 @@ export function BananaFarmersTab({
                     )}
 
                     {showPartialConvert && (
-                      <div className="flex items-center gap-2 bg-indigo-50 p-2 rounded-lg border border-indigo-200">
+                      <div className="flex items-center gap-2 bg-[var(--status-info-bg)] p-2 rounded-xl border border-[var(--status-info-border)]">
                         <input
                           type="number"
                           min="1"
@@ -651,7 +665,7 @@ export function BananaFarmersTab({
                           step="any"
                           value={partialConvertAmt}
                           onChange={(e) => setPartialConvertAmt(e.target.value)}
-                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-white text-xs"
+                          className="glass-input flex-1 px-2.5 py-1.5 rounded-lg text-xs tabular-nums"
                         />
                         <button
                           type="button"
@@ -663,7 +677,7 @@ export function BananaFarmersTab({
                             );
                             setShowPartialConvert(false);
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg bg-cyan-700 text-white text-xs font-semibold cursor-pointer"
                         >
                           Apply Conversion
                         </button>
@@ -675,7 +689,7 @@ export function BananaFarmersTab({
                         type="button"
                         disabled={busyAction}
                         onClick={() => onPayoutCredit(farmerDetail.farmer, 'CASH')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-forest)] hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                       >
                         <Banknote className="w-3.5 h-3.5" />
                         Pay {formatCurrency(farmerDetail.farmer.bana_credit)} Cash
@@ -684,7 +698,7 @@ export function BananaFarmersTab({
                         type="button"
                         disabled={busyAction}
                         onClick={() => onPayoutCredit(farmerDetail.farmer, 'GPAY')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-700 hover:brightness-110 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                       >
                         <Smartphone className="w-3.5 h-3.5" />
                         Pay GPay
@@ -692,71 +706,69 @@ export function BananaFarmersTab({
                     </div>
                   </div>
                 )}
-              </div>
+              </GlassCard>
 
               {/* Separate Banana Bills added for this Farmer */}
-              <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
-                <div className="px-5 py-3.5 border-b border-stone-200 flex items-center justify-between">
+              <GlassCard className="overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Receipt className="w-4 h-4 text-emerald-700" />
-                    <h3 className="font-semibold text-stone-900 text-sm">
+                    <Receipt className="w-4 h-4 text-[var(--accent-emerald)]" />
+                    <h3 className="font-semibold text-[var(--text-primary)] text-sm">
                       Separate Banana Bills for {farmerDetail.farmer.name} (
                       {farmerDetail.bills.length})
                     </h3>
                   </div>
-                  <div className="text-xs font-semibold text-stone-600 flex items-center gap-1">
-                    <Scale className="w-3.5 h-3.5 text-emerald-700" />
+                  <div className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1 tabular-nums">
+                    <Scale className="w-3.5 h-3.5 text-[var(--accent-emerald)]" />
                     {farmerDetail.bills.reduce((sum, b) => sum + b.net_weight_kg, 0)} kg total
                   </div>
                 </div>
 
-                <div className="divide-y divide-stone-100 max-h-80 overflow-y-auto">
+                <div className="divide-y divide-[var(--border-subtle)] max-h-80 overflow-y-auto">
                   {farmerDetail.bills.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-stone-500">
+                    <div className="p-6 text-center text-xs text-[var(--text-muted)]">
                       No banana weight bills added for this farmer yet.
                     </div>
                   ) : (
                     farmerDetail.bills.map((b) => (
                       <div
                         key={b.id}
-                        className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-stone-50"
+                        className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-[var(--bg-glass-hover)]"
                       >
                         <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-xs font-bold text-stone-900">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-[var(--text-primary)]">
                               {b.receipt_no}
                             </span>
-                            <span className="text-[11px] px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-medium">
+                            <span className="text-[11px] px-2 py-0.5 rounded bg-[var(--bg-glass-hover)] text-[var(--text-secondary)] border border-[var(--border-subtle)] font-medium font-mono">
                               Bill Date: {b.bill_date}
                             </span>
-                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
-                              {b.variety}
-                            </span>
+                            <StatusBadge tone="success" label={b.variety} />
                           </div>
-                          <div className="text-xs text-stone-600 mt-1">
+                          <div className="text-xs text-[var(--text-secondary)] mt-1 tabular-nums">
                             {b.net_weight_kg} kg @ {formatCurrency(b.rate_per_kg)}/kg
                             {b.bunches > 0 ? ` • ${b.bunches} bunches` : ''}
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-3 tabular-nums">
                           <div className="text-right">
-                            <div className="font-bold text-sm text-stone-900">
+                            <div className="font-bold text-sm text-[var(--text-primary)]">
                               {formatCurrency(b.total_amount)}
                             </div>
                             <div className="text-[11px] space-x-1.5">
                               {b.credited_amount > 0 && (
-                                <span className="text-emerald-700 font-semibold">
+                                <span className="text-[var(--accent-emerald)] font-semibold">
                                   +Cr: {formatCurrency(b.credited_amount)}
                                 </span>
                               )}
                               {b.offset_to_debt > 0 && (
-                                <span className="text-indigo-700 font-semibold">
+                                <span className="text-[var(--status-info-text)] font-semibold">
                                   Debt: -{formatCurrency(b.offset_to_debt)}
                                 </span>
                               )}
                               {b.paid_now > 0 && (
-                                <span className="text-stone-600">
+                                <span className="text-[var(--text-secondary)]">
                                   Paid: {formatCurrency(b.paid_now)}
                                 </span>
                               )}
@@ -766,7 +778,7 @@ export function BananaFarmersTab({
                             <button
                               type="button"
                               onClick={() => onEditBill(b)}
-                              className="p-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 cursor-pointer"
+                              className="p-2 rounded-lg bg-[var(--status-warn-bg)] border border-[var(--status-warn-border)] text-[var(--status-warn-text)] hover:brightness-110 cursor-pointer"
                               title="Edit Bill"
                             >
                               <Edit3 className="w-4 h-4" />
@@ -774,7 +786,7 @@ export function BananaFarmersTab({
                             <button
                               type="button"
                               onClick={() => onSelectReceipt(b)}
-                              className="p-2 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 cursor-pointer"
+                              className="p-2 rounded-lg bg-[var(--bg-glass-hover)] hover:bg-[var(--accent-soft)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-emerald)] cursor-pointer"
                               title="View / Print / Download Receipt PDF"
                             >
                               <Printer className="w-4 h-4" />
@@ -785,33 +797,39 @@ export function BananaFarmersTab({
                     ))
                   )}
                 </div>
-              </div>
+              </GlassCard>
 
               {/* Conversions & Payouts for this farmer */}
               {farmerDetail.settlements.length > 0 && (
-                <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
-                  <div className="px-5 py-3 border-b border-stone-200 font-semibold text-stone-900 text-xs uppercase tracking-wide">
+                <GlassCard className="overflow-hidden">
+                  <div className="px-5 py-3 border-b border-[var(--border-subtle)] font-semibold text-[var(--text-primary)] text-xs uppercase tracking-wide">
                     Conversions &amp; Payouts ({farmerDetail.settlements.length})
                   </div>
-                  <div className="divide-y divide-stone-100 max-h-52 overflow-y-auto">
+                  <div className="divide-y divide-[var(--border-subtle)] max-h-52 overflow-y-auto">
                     {farmerDetail.settlements.map((s) => (
                       <div key={s.id} className="px-5 py-2.5 flex items-center justify-between text-xs">
                         <div>
-                          <span className="font-semibold text-indigo-800">
+                          <span className="font-semibold text-[var(--status-info-text)]">
                             {s.settlement_type === 'DEBT_OFFSET'
                               ? 'Converted bana_credit → Item Debt'
                               : s.settlement_type === 'GPAY_PAYOUT'
                                 ? 'GPay Payout'
                                 : 'Cash Payout'}
                           </span>
-                          <span className="text-stone-400 ml-2">{formatDateTime(s.created_at)}</span>
-                          {s.note && <div className="text-[11px] text-stone-500">{s.note}</div>}
+                          <span className="text-[var(--text-muted)] ml-2">
+                            {formatDateTime(s.created_at)}
+                          </span>
+                          {s.note && (
+                            <div className="text-[11px] text-[var(--text-secondary)]">{s.note}</div>
+                          )}
                         </div>
-                        <div className="font-bold text-stone-900">{formatCurrency(s.amount)}</div>
+                        <div className="font-bold text-[var(--text-primary)] tabular-nums">
+                          {formatCurrency(s.amount)}
+                        </div>
                       </div>
                     ))}
                   </div>
-                </div>
+                </GlassCard>
               )}
             </>
           )}
