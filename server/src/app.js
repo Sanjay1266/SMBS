@@ -12,6 +12,7 @@ const { createProductRouter } = require('./routes/productRoutes');
 const { createCustomerRouter } = require('./routes/customerRoutes');
 const { createSalesRouter } = require('./routes/salesRoutes');
 const { createDashboardRouter } = require('./routes/dashboardRoutes');
+const { createBananaRouter } = require('./routes/bananaRoutes');
 
 function resolveCorsOrigin() {
   const raw = String(process.env.CORS_ORIGINS || '').trim();
@@ -74,6 +75,7 @@ function createApp(db) {
   app.use('/api', auth, createCustomerRouter(db));
   app.use('/api', auth, createSalesRouter(db));
   app.use('/api', auth, createDashboardRouter(db));
+  app.use('/api', auth, createBananaRouter(db));
 
   // Ensure unmatched /api/* endpoints always return JSON 404 instead of HTML/plain text.
   app.use('/api', (req, res) => {

@@ -34,6 +34,8 @@ const PG_ID_INSERT_TABLES = new Set([
   'sales',
   'sale_items',
   'customer_payments',
+  'banana_intakes',
+  'banana_settlements',
 ]);
 
 function maybeAddReturningId(sql) {
@@ -148,6 +150,7 @@ function createSqliteAdapter(dbPathOverride) {
       address TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
       balance_due REAL NOT NULL DEFAULT 0 CHECK (balance_due >= 0),
+      bana_credit REAL NOT NULL DEFAULT 0 CHECK (bana_credit >= 0),
       total_purchased REAL NOT NULL DEFAULT 0,
       total_paid REAL NOT NULL DEFAULT 0,
       last_purchase_at TEXT,
@@ -201,6 +204,41 @@ function createSqliteAdapter(dbPathOverride) {
     CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(customer_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_sales_created_at ON sales(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_customer_payments_customer ON customer_payments(customer_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS banana_intakes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      receipt_no TEXT NOT NULL UNIQUE,
+      customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+      variety TEXT NOT NULL DEFAULT 'Banana',
+      bunches INTEGER NOT NULL DEFAULT 0 CHECK (bunches >= 0),
+      gross_weight_kg REAL NOT NULL DEFAULT 0 CHECK (gross_weight_kg >= 0),
+      deduction_kg REAL NOT NULL DEFAULT 0 CHECK (deduction_kg >= 0),
+      net_weight_kg REAL NOT NULL CHECK (net_weight_kg > 0),
+      rate_per_kg REAL NOT NULL CHECK (rate_per_kg > 0),
+      total_amount REAL NOT NULL CHECK (total_amount >= 0),
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('BANA_CREDIT', 'DEBT_OFFSET', 'CASH', 'GPAY', 'PARTIAL_CASH', 'PARTIAL_GPAY')),
+      paid_now REAL NOT NULL DEFAULT 0 CHECK (paid_now >= 0),
+      offset_to_debt REAL NOT NULL DEFAULT 0 CHECK (offset_to_debt >= 0),
+      credited_amount REAL NOT NULL DEFAULT 0 CHECK (credited_amount >= 0),
+      notes TEXT NOT NULL DEFAULT '',
+      created_by INTEGER REFERENCES admins(id),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS banana_settlements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+      settlement_type TEXT NOT NULL CHECK (settlement_type IN ('DEBT_OFFSET', 'CASH_PAYOUT', 'GPAY_PAYOUT')),
+      amount REAL NOT NULL CHECK (amount > 0),
+      sale_id INTEGER REFERENCES sales(id) ON DELETE SET NULL,
+      note TEXT NOT NULL DEFAULT '',
+      created_by INTEGER REFERENCES admins(id),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_banana_intakes_customer ON banana_intakes(customer_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_banana_intakes_created_at ON banana_intakes(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_banana_settlements_customer ON banana_settlements(customer_id, created_at DESC);
   `);
 
   const productCols = sqliteDb.prepare('PRAGMA table_info(products)').all();
@@ -214,6 +252,9 @@ function createSqliteAdapter(dbPathOverride) {
   }
   if (!customerCols.some((c) => c.name === 'farmer_id')) {
     sqliteDb.exec('ALTER TABLE customers ADD COLUMN farmer_id TEXT;');
+  }
+  if (!customerCols.some((c) => c.name === 'bana_credit')) {
+    sqliteDb.exec('ALTER TABLE customers ADD COLUMN bana_credit REAL NOT NULL DEFAULT 0;');
   }
   sqliteDb.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_aadhaar_unique

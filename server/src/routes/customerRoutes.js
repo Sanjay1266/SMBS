@@ -102,6 +102,7 @@ function normalizeCustomer(c) {
     aadhaar_number: c.aadhaar_number || null,
     farmer_id: c.farmer_id || null,
     balance_due: Number(c.balance_due),
+    bana_credit: Number(c.bana_credit || 0),
     total_purchased: Number(c.total_purchased),
     total_paid: Number(c.total_paid),
     last_sale_id: c.last_sale_id !== null && c.last_sale_id !== undefined ? Number(c.last_sale_id) : null,
@@ -131,7 +132,7 @@ async function findCustomerConflict(db, { phone, aadhaarNumber, farmerId }, excl
   const idParams = excludeId !== null ? [excludeId] : [];
 
   const phoneMatch = await db.get(
-    `SELECT id, name, phone, aadhaar_number, farmer_id, balance_due
+    `SELECT id, name, phone, aadhaar_number, farmer_id, balance_due, bana_credit
      FROM customers WHERE phone = ?${idGuard}`,
     phone,
     ...idParams
@@ -150,7 +151,7 @@ async function findCustomerConflict(db, { phone, aadhaarNumber, farmerId }, excl
 
   if (aadhaarNumber) {
     const aadhaarMatch = await db.get(
-      `SELECT id, name, phone, aadhaar_number, farmer_id, balance_due
+      `SELECT id, name, phone, aadhaar_number, farmer_id, balance_due, bana_credit
        FROM customers WHERE aadhaar_number = ?${idGuard}`,
       aadhaarNumber,
       ...idParams
@@ -170,7 +171,7 @@ async function findCustomerConflict(db, { phone, aadhaarNumber, farmerId }, excl
 
   if (farmerId) {
     const farmerMatch = await db.get(
-      `SELECT id, name, phone, aadhaar_number, farmer_id, balance_due
+      `SELECT id, name, phone, aadhaar_number, farmer_id, balance_due, bana_credit
        FROM customers WHERE farmer_id = ?${idGuard}`,
       farmerId,
       ...idParams
@@ -220,6 +221,7 @@ function createCustomerRouter(db) {
             farmer_id: row.farmer_id || null,
             address: row.address || '',
             balance_due: Number(row.balance_due),
+            bana_credit: Number(row.bana_credit || 0),
             match_reason: reason,
           });
         }
@@ -228,13 +230,13 @@ function createCustomerRouter(db) {
 
     if (rawPhone.length >= 3) {
       const exactPhone = await db.all(
-        'SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due FROM customers WHERE phone = ? LIMIT 5',
+        'SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due, bana_credit FROM customers WHERE phone = ? LIMIT 5',
         rawPhone
       );
       addMatches(exactPhone, 'Exact Phone');
 
       const partialPhone = await db.all(
-        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due
+        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due, bana_credit
          FROM customers WHERE phone ${likeOp} ? ORDER BY balance_due DESC, ${orderName} LIMIT 6`,
         `%${rawPhone}%`
       );
@@ -243,7 +245,7 @@ function createCustomerRouter(db) {
 
     if (rawAadhaar && rawAadhaar.length >= 4) {
       const aadhaarRows = await db.all(
-        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due
+        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due, bana_credit
          FROM customers WHERE aadhaar_number ${likeOp} ? LIMIT 5`,
         `%${rawAadhaar}%`
       );
@@ -252,7 +254,7 @@ function createCustomerRouter(db) {
 
     if (rawFarmerId && rawFarmerId.length >= 2) {
       const farmerRows = await db.all(
-        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due
+        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due, bana_credit
          FROM customers WHERE farmer_id ${likeOp} ? LIMIT 5`,
         `%${rawFarmerId}%`
       );
@@ -261,14 +263,14 @@ function createCustomerRouter(db) {
 
     if (rawName.length >= 2) {
       const exactName = await db.all(
-        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due
+        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due, bana_credit
          FROM customers WHERE LOWER(name) = LOWER(?) LIMIT 5`,
         rawName
       );
       addMatches(exactName, 'Same Name');
 
       const similarName = await db.all(
-        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due
+        `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due, bana_credit
          FROM customers WHERE name ${likeOp} ? ORDER BY balance_due DESC, ${orderName} LIMIT 6`,
         `%${rawName}%`
       );
@@ -301,7 +303,7 @@ function createCustomerRouter(db) {
     const orderParams = q ? [prefix, prefix, prefix] : [];
 
     const rows = await db.all(
-      `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due
+      `SELECT id, name, phone, aadhaar_number, farmer_id, address, balance_due, bana_credit
        FROM customers
        ${whereSql}
        ${orderSql}
@@ -318,6 +320,7 @@ function createCustomerRouter(db) {
         aadhaar_number: r.aadhaar_number || null,
         farmer_id: r.farmer_id || null,
         balance_due: Number(r.balance_due),
+        bana_credit: Number(r.bana_credit || 0),
       })),
     });
   });
@@ -325,6 +328,8 @@ function createCustomerRouter(db) {
   router.get('/customers', async (req, res) => {
     const search = normalizeText(req.query.search || '');
     const onlyWithBalance = req.query.onlyWithBalance === '1' || req.query.onlyWithBalance === 'true';
+    const onlyWithBanaCredit =
+      req.query.onlyWithBanaCredit === '1' || req.query.onlyWithBanaCredit === 'true';
 
     const clauses = [];
     const params = [];
@@ -338,6 +343,9 @@ function createCustomerRouter(db) {
     }
     if (onlyWithBalance) {
       clauses.push('c.balance_due > 0');
+    }
+    if (onlyWithBanaCredit) {
+      clauses.push('c.bana_credit > 0');
     }
 
     const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
@@ -452,6 +460,16 @@ function createCustomerRouter(db) {
       id
     );
 
+    const bananaIntakes = await db.all(
+      'SELECT * FROM banana_intakes WHERE customer_id = ? ORDER BY created_at DESC, id DESC LIMIT 100',
+      id
+    );
+
+    const bananaSettlements = await db.all(
+      'SELECT * FROM banana_settlements WHERE customer_id = ? ORDER BY created_at DESC, id DESC LIMIT 100',
+      id
+    );
+
     return res.json({
       customer: normalizeCustomer(customer),
       lastPurchase,
@@ -462,6 +480,27 @@ function createCustomerRouter(db) {
         customer_id: Number(p.customer_id),
         amount: Number(p.amount),
         is_full_settlement: p.is_full_settlement ? 1 : 0,
+      })),
+      bananaIntakes: bananaIntakes.map((b) => ({
+        ...b,
+        id: Number(b.id),
+        customer_id: Number(b.customer_id),
+        bunches: Number(b.bunches || 0),
+        gross_weight_kg: Number(b.gross_weight_kg || 0),
+        deduction_kg: Number(b.deduction_kg || 0),
+        net_weight_kg: Number(b.net_weight_kg || 0),
+        rate_per_kg: Number(b.rate_per_kg || 0),
+        total_amount: Number(b.total_amount || 0),
+        paid_now: Number(b.paid_now || 0),
+        offset_to_debt: Number(b.offset_to_debt || 0),
+        credited_amount: Number(b.credited_amount || 0),
+      })),
+      bananaSettlements: bananaSettlements.map((s) => ({
+        ...s,
+        id: Number(s.id),
+        customer_id: Number(s.customer_id),
+        sale_id: s.sale_id !== null && s.sale_id !== undefined ? Number(s.sale_id) : null,
+        amount: Number(s.amount || 0),
       })),
     });
   });

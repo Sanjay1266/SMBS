@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
+  ArrowRightLeft,
   Banknote,
   CheckCircle2,
   Edit3,
   MapPin,
   Phone,
   Receipt,
+  Scale,
   ShoppingBag,
   Smartphone,
   UserPlus,
@@ -21,6 +23,8 @@ import {
   validatePhoneNumber,
 } from '../api';
 import type {
+  BananaIntake,
+  BananaSettlement,
   Customer,
   CustomerMatch,
   CustomerPayment,
@@ -37,6 +41,8 @@ interface CustomerDetailResponse {
   lastPurchase: Sale | null;
   sales: Sale[];
   payments: CustomerPayment[];
+  bananaIntakes?: BananaIntake[];
+  bananaSettlements?: BananaSettlement[];
 }
 
 interface CustomersViewProps {
@@ -49,6 +55,7 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [search, setSearch] = useState('');
   const [onlyWithBalance, setOnlyWithBalance] = useState(false);
+  const [onlyWithBanaCredit, setOnlyWithBanaCredit] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(initialCustomerId || null);
   const [detail, setDetail] = useState<CustomerDetailResponse | null>(null);
   const [loadingList, setLoadingList] = useState(true);
@@ -75,6 +82,8 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
   const [customAmount, setCustomAmount] = useState('');
   const [payNote, setPayNote] = useState('');
   const [settling, setSettling] = useState(false);
+  const [customConvertAmt, setCustomConvertAmt] = useState('');
+  const [showCustomConvert, setShowCustomConvert] = useState(false);
 
   const [invoiceSale, setInvoiceSale] = useState<Sale | null>(null);
 
@@ -93,6 +102,7 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
       const params = new URLSearchParams();
       if (activeSearch.trim()) params.set('search', activeSearch.trim());
       if (onlyWithBalance) params.set('onlyWithBalance', '1');
+      if (onlyWithBanaCredit) params.set('onlyWithBanaCredit', '1');
       const res = await apiFetch<{ customers: Customer[] }>(`/api/customers?${params.toString()}`);
       setCustomers(res.customers);
       if (res.customers.length > 0 && !selectedId) {
@@ -119,7 +129,7 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
 
   useEffect(() => {
     loadCustomers();
-  }, [onlyWithBalance]);
+  }, [onlyWithBalance, onlyWithBanaCredit]);
 
   useEffect(() => {
     if (initialCustomerId) setSelectedId(initialCustomerId);
@@ -133,10 +143,14 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
     }
   }, [selectedId]);
 
-  useRealtimeRefresh(realtimeEvent, ['customers', 'sales', 'customer_payments'], () => {
-    loadCustomers();
-    if (selectedId) loadDetail(selectedId);
-  });
+  useRealtimeRefresh(
+    realtimeEvent,
+    ['customers', 'sales', 'customer_payments', 'banana_intakes', 'banana_settlements'],
+    () => {
+      loadCustomers();
+      if (selectedId) loadDetail(selectedId);
+    }
+  );
 
   useEffect(() => {
     if (!showCustModal) {
@@ -300,6 +314,69 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
     }
   }
 
+  async function handleConvertBanaCreditToDebt(fullApplicable: boolean) {
+    if (!detail) return;
+    setError('');
+    setSuccessMsg('');
+    setSettling(true);
+    try {
+      const maxConvert = Math.min(detail.customer.bana_credit, detail.customer.balance_due);
+      const amountToApply = fullApplicable ? maxConvert : Number(customConvertAmt || 0);
+      const res = await apiFetch<{ customer: Customer; settlement: BananaSettlement }>(
+        `/api/banana/farmers/${detail.customer.id}/apply-credit-to-debt`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            amount: amountToApply,
+            note: payNote,
+          }),
+        }
+      );
+      setPayNote('');
+      setCustomConvertAmt('');
+      setShowCustomConvert(false);
+      setSuccessMsg(
+        `Converted ${formatCurrency(res.settlement.amount)} from bana_credit to settle item debt. Remaining bana_credit: ${formatCurrency(res.customer.bana_credit)} | Item Debt: ${formatCurrency(res.customer.balance_due)}.`
+      );
+      await loadCustomers();
+      await loadDetail(detail.customer.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to convert bana_credit to debt');
+    } finally {
+      setSettling(false);
+    }
+  }
+
+  async function handleBananaPayout(method: 'CASH' | 'GPAY') {
+    if (!detail) return;
+    setError('');
+    setSuccessMsg('');
+    setSettling(true);
+    try {
+      const res = await apiFetch<{ customer: Customer; settlement: BananaSettlement }>(
+        `/api/banana/farmers/${detail.customer.id}/payout`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            payment_method: method,
+            settle_full: true,
+            note: payNote,
+          }),
+        }
+      );
+      setPayNote('');
+      setSuccessMsg(
+        `Paid ${formatCurrency(res.settlement.amount)} (${method}) to ${detail.customer.name} from bana_credit.`
+      );
+      await loadCustomers();
+      await loadDetail(detail.customer.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to record banana payout');
+    } finally {
+      setSettling(false);
+    }
+  }
+
   async function openInvoice(saleId: number) {
     try {
       const res = await apiFetch<{ sale: Sale }>(`/api/sales/${saleId}`);
@@ -386,15 +463,26 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
                 Find
               </button>
             </div>
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-stone-600 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={onlyWithBalance}
-                onChange={(e) => setOnlyWithBalance(e.target.checked)}
-                className="rounded border-stone-300 text-emerald-700"
-              />
-              Show only customers with unpaid balance
-            </label>
+            <div className="flex flex-wrap gap-4">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-stone-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlyWithBalance}
+                  onChange={(e) => setOnlyWithBalance(e.target.checked)}
+                  className="rounded border-stone-300 text-emerald-700"
+                />
+                Unpaid item balance
+              </label>
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-emerald-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlyWithBanaCredit}
+                  onChange={(e) => setOnlyWithBanaCredit(e.target.checked)}
+                  className="rounded border-emerald-300 text-emerald-700"
+                />
+                Has bana_credit
+              </label>
+            </div>
           </div>
 
           <div className="divide-y divide-stone-100 max-h-[68vh] overflow-y-auto">
@@ -437,8 +525,13 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
                           {formatCurrency(c.balance_due)}
                         </div>
                         <div className="text-[10px] uppercase text-stone-400">
-                          {c.balance_due > 0 ? 'Balance Due' : 'Cleared'}
+                          {c.balance_due > 0 ? 'Item Debt' : 'Cleared'}
                         </div>
+                        {c.bana_credit > 0 && (
+                          <div className="mt-1 inline-block px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                            bana_credit: {formatCurrency(c.bana_credit)}
+                          </div>
+                        )}
                       </div>
                     </div>
                     {c.last_items_summary && (
@@ -506,22 +599,38 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
                     )}
                   </div>
 
-                  <div
-                    className={`px-4 py-3 rounded-xl border text-right ${
-                      detail.customer.balance_due > 0
-                        ? 'bg-amber-50 border-amber-200'
-                        : 'bg-emerald-50 border-emerald-200'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold uppercase tracking-wide text-stone-600">
-                      Total Balance to Pay
-                    </div>
+                  <div className="flex flex-wrap gap-2.5">
                     <div
-                      className={`text-2xl font-bold mt-0.5 ${
-                        detail.customer.balance_due > 0 ? 'text-amber-800' : 'text-emerald-800'
+                      className={`px-4 py-3 rounded-xl border text-right ${
+                        detail.customer.balance_due > 0
+                          ? 'bg-amber-50 border-amber-200'
+                          : 'bg-stone-50 border-stone-200'
                       }`}
                     >
-                      {formatCurrency(detail.customer.balance_due)}
+                      <div className="text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+                        Item Debt to Receive
+                      </div>
+                      <div
+                        className={`text-xl font-bold mt-0.5 ${
+                          detail.customer.balance_due > 0 ? 'text-amber-800' : 'text-stone-800'
+                        }`}
+                      >
+                        {formatCurrency(detail.customer.balance_due)}
+                      </div>
+                    </div>
+                    <div
+                      className={`px-4 py-3 rounded-xl border text-right ${
+                        detail.customer.bana_credit > 0
+                          ? 'bg-emerald-50 border-emerald-300'
+                          : 'bg-stone-50 border-stone-200'
+                      }`}
+                    >
+                      <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">
+                        bana_credit Payable
+                      </div>
+                      <div className="text-xl font-bold mt-0.5 text-emerald-800">
+                        {formatCurrency(detail.customer.bana_credit)}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -546,6 +655,113 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
                     </div>
                   </div>
                 </div>
+
+                {/* Convert bana_credit to Item Debt or Pay Farmer */}
+                {detail.customer.bana_credit > 0 && (
+                  <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-emerald-950 font-semibold text-sm">
+                        <Scale className="w-4 h-4 text-emerald-700" />
+                        <span>
+                          Farmer <code className="font-mono">bana_credit</code>:{' '}
+                          {formatCurrency(detail.customer.bana_credit)}
+                        </span>
+                      </div>
+                      {detail.customer.balance_due > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const maxConv = Math.min(
+                              detail.customer.bana_credit,
+                              detail.customer.balance_due
+                            );
+                            setCustomConvertAmt(String(maxConv));
+                            setShowCustomConvert((v) => !v);
+                          }}
+                          className="text-xs font-medium text-indigo-800 underline cursor-pointer"
+                        >
+                          {showCustomConvert ? 'Hide custom amount' : 'Convert partial amount?'}
+                        </button>
+                      )}
+                    </div>
+
+                    {detail.customer.balance_due > 0 && (
+                      <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 space-y-2">
+                        <div className="text-xs text-indigo-900">
+                          This farmer also owes{' '}
+                          <strong>{formatCurrency(detail.customer.balance_due)}</strong> on agro items.
+                          Convert up to{' '}
+                          <strong>
+                            {formatCurrency(
+                              Math.min(detail.customer.bana_credit, detail.customer.balance_due)
+                            )}
+                          </strong>{' '}
+                          from <code>bana_credit</code> directly to clear that debt:
+                        </div>
+                        {!showCustomConvert ? (
+                          <button
+                            type="button"
+                            disabled={settling}
+                            onClick={() => handleConvertBanaCreditToDebt(true)}
+                            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            <ArrowRightLeft className="w-3.5 h-3.5" />
+                            Convert{' '}
+                            {formatCurrency(
+                              Math.min(detail.customer.bana_credit, detail.customer.balance_due)
+                            )}{' '}
+                            bana_credit → Item Debt
+                          </button>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="number"
+                              min="1"
+                              max={Math.min(
+                                detail.customer.bana_credit,
+                                detail.customer.balance_due
+                              )}
+                              step="any"
+                              value={customConvertAmt}
+                              onChange={(e) => setCustomConvertAmt(e.target.value)}
+                              className="flex-1 min-w-[140px] px-3 py-1.5 rounded-lg border border-indigo-300 bg-white text-xs"
+                              placeholder="Amount to convert"
+                            />
+                            <button
+                              type="button"
+                              disabled={settling}
+                              onClick={() => handleConvertBanaCreditToDebt(false)}
+                              className="px-3 py-1.5 rounded-lg bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              Apply Conversion
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={settling}
+                        onClick={() => handleBananaPayout('CASH')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <Banknote className="w-3.5 h-3.5" />
+                        Pay Full {formatCurrency(detail.customer.bana_credit)} (Cash)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={settling}
+                        onClick={() => handleBananaPayout('GPAY')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <Smartphone className="w-3.5 h-3.5" />
+                        Pay Full (GPay)
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Single-Stretch / Single-Attempt Full Balance Settlement */}
                 {detail.customer.balance_due > 0 && (
@@ -748,6 +964,87 @@ export function CustomersView({ initialCustomerId, settings, realtimeEvent }: Cu
                           </div>
                           <div className="font-bold text-emerald-700 text-sm">
                             +{formatCurrency(p.amount)}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Banana Weight Supplies & bana_credit Conversions */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
+                  <div className="px-4 py-3 border-b border-stone-200 flex items-center gap-2">
+                    <Scale className="w-4 h-4 text-emerald-700" />
+                    <h3 className="font-semibold text-stone-900 text-sm">Banana Weight Supplies</h3>
+                  </div>
+                  <div className="divide-y divide-stone-100 max-h-56 overflow-y-auto">
+                    {!detail.bananaIntakes || detail.bananaIntakes.length === 0 ? (
+                      <div className="p-4 text-xs text-stone-500">No banana weight deliveries yet.</div>
+                    ) : (
+                      detail.bananaIntakes.map((b) => (
+                        <div key={b.id} className="px-4 py-3 flex items-center justify-between">
+                          <div>
+                            <div className="font-mono text-xs font-semibold text-stone-800">
+                              {b.receipt_no} • {b.variety}
+                            </div>
+                            <div className="text-[11px] text-stone-500">
+                              {b.net_weight_kg} kg @ {formatCurrency(b.rate_per_kg)}/kg •{' '}
+                              {formatDateTime(b.created_at)}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-sm font-bold text-stone-900">
+                              {formatCurrency(b.total_amount)}
+                            </div>
+                            {b.credited_amount > 0 && (
+                              <div className="text-[10px] text-emerald-700 font-semibold">
+                                +{formatCurrency(b.credited_amount)} bana_credit
+                              </div>
+                            )}
+                            {b.offset_to_debt > 0 && (
+                              <div className="text-[10px] text-indigo-700 font-semibold">
+                                -{formatCurrency(b.offset_to_debt)} debt
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
+                  <div className="px-4 py-3 border-b border-stone-200 flex items-center gap-2">
+                    <ArrowRightLeft className="w-4 h-4 text-indigo-700" />
+                    <h3 className="font-semibold text-stone-900 text-sm">
+                      bana_credit Conversions &amp; Payouts
+                    </h3>
+                  </div>
+                  <div className="divide-y divide-stone-100 max-h-56 overflow-y-auto">
+                    {!detail.bananaSettlements || detail.bananaSettlements.length === 0 ? (
+                      <div className="p-4 text-xs text-stone-500">
+                        No bana_credit conversions or payouts yet.
+                      </div>
+                    ) : (
+                      detail.bananaSettlements.map((bs) => (
+                        <div key={bs.id} className="px-4 py-3 flex items-center justify-between">
+                          <div>
+                            <div className="text-xs font-semibold text-indigo-800">
+                              {bs.settlement_type === 'DEBT_OFFSET'
+                                ? 'Converted to Item Debt'
+                                : bs.settlement_type === 'GPAY_PAYOUT'
+                                  ? 'GPay Payout'
+                                  : 'Cash Payout'}
+                            </div>
+                            <div className="text-[11px] text-stone-500">
+                              {formatDateTime(bs.created_at)}
+                            </div>
+                            {bs.note && <div className="text-[11px] text-stone-400">{bs.note}</div>}
+                          </div>
+                          <div className="font-bold text-indigo-700 text-sm">
+                            {formatCurrency(bs.amount)}
                           </div>
                         </div>
                       ))

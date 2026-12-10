@@ -9,6 +9,8 @@ const REALTIME_TABLES = [
   'sales',
   'sale_items',
   'customer_payments',
+  'banana_intakes',
+  'banana_settlements',
 ];
 
 function createRealtimeHub(db) {
@@ -95,6 +97,10 @@ function createRealtimeHub(db) {
         broadcast({ source: 'api', table: 'sales', eventType: req.method });
         broadcast({ source: 'api', table: 'products', eventType: 'UPDATE' });
         broadcast({ source: 'api', table: 'stock_movements', eventType: 'INSERT' });
+        broadcast({ source: 'api', table: 'customers', eventType: 'UPDATE' });
+      } else if (p.startsWith('/banana')) {
+        broadcast({ source: 'api', table: 'banana_intakes', eventType: req.method });
+        broadcast({ source: 'api', table: 'banana_settlements', eventType: req.method });
         broadcast({ source: 'api', table: 'customers', eventType: 'UPDATE' });
       } else if (p.startsWith('/settings')) {
         broadcast({ source: 'api', table: 'shop_settings', eventType: 'UPDATE' });

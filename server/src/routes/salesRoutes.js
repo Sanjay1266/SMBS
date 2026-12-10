@@ -34,6 +34,10 @@ function normalizeSaleRow(s) {
       s.customer_balance_due !== null && s.customer_balance_due !== undefined
         ? Number(s.customer_balance_due)
         : s.customer_balance_due,
+    customer_bana_credit:
+      s.customer_bana_credit !== null && s.customer_bana_credit !== undefined
+        ? Number(s.customer_bana_credit)
+        : s.customer_bana_credit,
   };
 }
 
@@ -114,7 +118,7 @@ function createSalesRouter(db) {
     const sale = await db.get(
       `SELECT s.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address,
               c.aadhaar_number AS customer_aadhaar_number, c.farmer_id AS customer_farmer_id,
-              c.balance_due AS customer_balance_due
+              c.balance_due AS customer_balance_due, c.bana_credit AS customer_bana_credit
        FROM sales s
        LEFT JOIN customers c ON c.id = s.customer_id
        WHERE s.id = ?`,
@@ -369,17 +373,40 @@ function createSalesRouter(db) {
           );
         }
 
+        let banaOffsetApplied = 0;
         if (customer) {
-          const nextBalance = round2(Number(customer.balance_due) + creditAmount);
+          let nextBalance = round2(Number(customer.balance_due) + creditAmount);
+          let nextBanaCredit = round2(Number(customer.bana_credit || 0));
           const nextPurchased = round2(Number(customer.total_purchased) + totalAmount);
-          const nextPaid = round2(Number(customer.total_paid) + paidAmount);
+          let nextPaid = round2(Number(customer.total_paid) + paidAmount);
+
+          if (Boolean(body.use_bana_credit) && creditAmount > 0 && nextBanaCredit > 0) {
+            banaOffsetApplied = Math.min(nextBanaCredit, nextBalance);
+            nextBanaCredit = Math.max(0, round2(nextBanaCredit - banaOffsetApplied));
+            nextBalance = Math.max(0, round2(nextBalance - banaOffsetApplied));
+            nextPaid = round2(nextPaid + banaOffsetApplied);
+
+            if (banaOffsetApplied > 0) {
+              await tx.run(
+                `INSERT INTO banana_settlements (
+                  customer_id, settlement_type, amount, sale_id, note, created_by
+                ) VALUES (?, 'DEBT_OFFSET', ?, ?, ?, ?)`,
+                Number(customer.id),
+                banaOffsetApplied,
+                saleId,
+                `Applied bana_credit toward fertilizer bill ${invoiceNo}`,
+                req.admin.id
+              );
+            }
+          }
 
           await tx.run(
             `UPDATE customers
-             SET balance_due = ?, total_purchased = ?, total_paid = ?,
+             SET balance_due = ?, bana_credit = ?, total_purchased = ?, total_paid = ?,
                  last_purchase_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
              WHERE id = ?`,
             nextBalance,
+            nextBanaCredit,
             nextPurchased,
             nextPaid,
             Number(customer.id)
@@ -389,7 +416,7 @@ function createSalesRouter(db) {
         const sale = await tx.get(
           `SELECT s.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address,
                   c.aadhaar_number AS customer_aadhaar_number, c.farmer_id AS customer_farmer_id,
-                  c.balance_due AS customer_balance_due
+                  c.balance_due AS customer_balance_due, c.bana_credit AS customer_bana_credit
            FROM sales s
            LEFT JOIN customers c ON c.id = s.customer_id
            WHERE s.id = ?`,
@@ -397,7 +424,11 @@ function createSalesRouter(db) {
         );
         const saleItems = await tx.all('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id ASC', saleId);
 
-        return { ...normalizeSaleRow(sale), items: saleItems.map(normalizeSaleItem) };
+        return {
+          ...normalizeSaleRow(sale),
+          banana_offset_applied: banaOffsetApplied,
+          items: saleItems.map(normalizeSaleItem),
+        };
       });
 
       return res.status(201).json({ sale: created });

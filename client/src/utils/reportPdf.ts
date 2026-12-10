@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type {
+  BananaIntake,
   DailyReportResponse,
   DayDetailResponse,
   Sale,
@@ -565,4 +566,158 @@ export function exportInvoicePdf({
 
   drawPageFooters(doc, shopName, `Invoice ${sale.invoice_no}`);
   doc.save(`invoice-${sale.invoice_no}.pdf`);
+}
+
+export function exportBananaReceiptPdf({
+  intake,
+  settings,
+}: {
+  intake: BananaIntake;
+  settings: ShopSettings | null;
+}): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const shopName = settings?.shop_name || 'Sri Murugan Agro Agencies';
+
+  const modeLabels: Record<string, string> = {
+    BANA_CREDIT: 'Added to bana_credit',
+    DEBT_OFFSET: 'Adjusted to Agro Item Debt',
+    CASH: 'Cash Paid Now',
+    GPAY: 'GPay Paid Now',
+    PARTIAL_CASH: 'Partial Cash + Credit',
+    PARTIAL_GPAY: 'Partial GPay + Credit',
+  };
+
+  const { pageWidth, margin, contentWidth } = drawHeaderBanner({
+    doc,
+    settings,
+    rightTitle: 'BANANA WEIGHT RECEIPT',
+    rightLine1: `Receipt #: ${intake.receipt_no}`,
+    rightLine2: `Date: ${formatDateTime(intake.created_at)}`,
+    rightPill: `Mode: ${modeLabels[intake.payment_method] || intake.payment_method}`,
+  });
+
+  let y = 43;
+  const colGap = 4;
+  const cardW = (contentWidth - colGap) / 2;
+
+  const farmerLines = [
+    intake.customer_name || 'Farmer',
+    intake.customer_phone ? `Phone: ${intake.customer_phone}` : '',
+    intake.customer_farmer_id ? `Farmer ID: ${intake.customer_farmer_id}` : '',
+    intake.customer_aadhaar_number ? `Aadhaar: ${formatAadhaar(intake.customer_aadhaar_number)}` : '',
+    intake.customer_address || '',
+  ].filter(Boolean);
+
+  const ledgerLines = [
+    `Total Value: ${formatPdfRs(intake.total_amount)}`,
+    `Paid Cash / GPay Now: ${formatPdfRs(intake.paid_now)}`,
+    `Offset to Agro Item Debt: ${formatPdfRs(intake.offset_to_debt)}`,
+    `Added to bana_credit: ${formatPdfRs(intake.credited_amount)}`,
+    intake.customer_bana_credit !== undefined
+      ? `Current bana_credit: ${formatPdfRs(intake.customer_bana_credit)} | Item Debt: ${formatPdfRs(intake.customer_balance_due || 0)}`
+      : '',
+  ].filter(Boolean);
+
+  const cardH = Math.max(28, Math.max(farmerLines.length, ledgerLines.length) * 4.7 + 11);
+  [
+    {
+      x: margin,
+      title: 'FARMER / SUPPLIER',
+      lines: farmerLines,
+      accent: [6, 95, 70] as [number, number, number],
+    },
+    {
+      x: margin + cardW + colGap,
+      title: 'SETTLEMENT & BANA_CREDIT SUMMARY',
+      lines: ledgerLines,
+      accent: [4, 120, 87] as [number, number, number],
+    },
+  ].forEach((card) => {
+    doc.setFillColor(250, 250, 249);
+    doc.setDrawColor(231, 229, 228);
+    doc.roundedRect(card.x, y, cardW, cardH, 2, 2, 'FD');
+    doc.setFillColor(...card.accent);
+    doc.rect(card.x, y + 2, 1.4, cardH - 4, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(120, 113, 108);
+    doc.text(card.title, card.x + 4, y + 5.5);
+
+    card.lines.forEach((line, idx) => {
+      doc.setFont('helvetica', idx === 0 ? 'bold' : 'normal');
+      doc.setFontSize(idx === 0 ? 9.5 : 8);
+      doc.setTextColor(28, 25, 23);
+      doc.text(line, card.x + 4, y + 10.5 + idx * 4.5, { maxWidth: cardW - 7 });
+    });
+  });
+
+  y += cardH + 8;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(28, 25, 23);
+  doc.text('1. Banana Weight & Rate Calculation', margin, y);
+
+  autoTable(doc, {
+    startY: y + 3,
+    margin: { left: margin, right: margin },
+    theme: 'striped',
+    styles: { fontSize: 8.5, cellPadding: 2.6, textColor: [28, 25, 23] },
+    headStyles: { fillColor: [6, 95, 70], textColor: [255, 255, 255], fontStyle: 'bold' },
+    columnStyles: {
+      1: { halign: 'right' },
+      2: { halign: 'right' },
+      3: { halign: 'right' },
+      4: { halign: 'right', fontStyle: 'bold' },
+      5: { halign: 'right' },
+      6: { halign: 'right', fontStyle: 'bold' },
+    },
+    head: [['Variety', 'Bunches', 'Gross (kg)', 'Tare (kg)', 'Net Wt (kg)', 'Rate / kg', 'Total Value']],
+    body: [
+      [
+        intake.variety || 'Banana',
+        String(intake.bunches || 0),
+        intake.gross_weight_kg > 0 ? `${intake.gross_weight_kg}` : '-',
+        intake.deduction_kg > 0 ? `${intake.deduction_kg}` : '-',
+        `${intake.net_weight_kg} kg`,
+        formatPdfRs(intake.rate_per_kg),
+        formatPdfRs(intake.total_amount),
+      ],
+    ],
+  });
+
+  const afterItemsY =
+    (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || y + 24;
+  y = afterItemsY + 7;
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: pageWidth - margin - 86, right: margin },
+    theme: 'grid',
+    styles: { fontSize: 8.5, cellPadding: 2.3, textColor: [28, 25, 23] },
+    columnStyles: {
+      0: { fontStyle: 'bold', fillColor: [250, 250, 249] },
+      1: { halign: 'right', fontStyle: 'bold' },
+    },
+    body: [
+      ['Total Banana Value', formatPdfRs(intake.total_amount)],
+      ['Paid Now (Cash/GPay)', formatPdfRs(intake.paid_now)],
+      ['Applied to Agro Item Debt', formatPdfRs(intake.offset_to_debt)],
+      ['Added to Farmer bana_credit', formatPdfRs(intake.credited_amount)],
+    ],
+  });
+
+  const afterTotalsY =
+    (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || y + 28;
+  if (intake.notes) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(87, 83, 78);
+    doc.text('Notes:', margin, afterTotalsY + 7);
+    doc.setFont('helvetica', 'normal');
+    doc.text(intake.notes, margin, afterTotalsY + 11.5, { maxWidth: contentWidth });
+  }
+
+  drawPageFooters(doc, shopName, `Banana Receipt ${intake.receipt_no}`);
+  doc.save(`banana-receipt-${intake.receipt_no}.pdf`);
 }

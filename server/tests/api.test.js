@@ -422,6 +422,103 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     assert.equal(dayDetail.data.sales.length, 1);
     assert.equal(dayDetail.data.sales[0].id, creditSale.data.sale.id);
 
+    // 8b. Banana weight billing -> bana_credit -> item debt conversion, POS offset, & payout
+    const badBanana = await api('/api/banana/intakes', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        gross_weight_kg: 100,
+        deduction_kg: 120,
+        rate_per_kg: 30,
+      }),
+    });
+    assert.equal(badBanana.status, 400);
+
+    // Buy 50 kg net (55 gross - 5 tare) @ Rs.30/kg = Rs.1500 added to bana_credit
+    const bananaIn1 = await api('/api/banana/intakes', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        variety: 'Poovan',
+        bunches: 12,
+        gross_weight_kg: 55,
+        deduction_kg: 5,
+        rate_per_kg: 30,
+        payment_method: 'BANA_CREDIT',
+      }),
+    });
+    assert.equal(bananaIn1.status, 201);
+    assert.equal(bananaIn1.data.intake.net_weight_kg, 50);
+    assert.equal(bananaIn1.data.intake.total_amount, 1500);
+    assert.equal(bananaIn1.data.intake.credited_amount, 1500);
+    assert.equal(bananaIn1.data.customer.bana_credit, 1500);
+
+    // Farmer buys Rs.1000 item (2 * 500) using bana_credit inside POS sale
+    const saleWithBana = await api('/api/sales', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        payment_method: 'CREDIT',
+        use_bana_credit: true,
+        items: [{ product_id: product.id, qty: 2 }],
+      }),
+    });
+    assert.equal(saleWithBana.status, 201);
+    assert.equal(saleWithBana.data.sale.banana_offset_applied, 1000);
+    assert.equal(saleWithBana.data.sale.customer_balance_due, 0);
+    assert.equal(saleWithBana.data.sale.customer_bana_credit, 500);
+
+    // Farmer buys another Rs.800 item on CREDIT (balance_due = 800, bana_credit still 500)
+    // Wait: buy qty 1 at 500 -> balance_due = 500, bana_credit = 500; then convert 300 bana_credit -> item debt
+    const extraDebtSale = await api('/api/sales', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        payment_method: 'CREDIT',
+        items: [{ product_id: product.id, qty: 1 }],
+      }),
+    });
+    assert.equal(extraDebtSale.status, 201);
+    assert.equal(extraDebtSale.data.sale.customer_balance_due, 500);
+
+    const convertRes = await api(`/api/banana/farmers/${customer.id}/apply-credit-to-debt`, {
+      method: 'POST',
+      body: JSON.stringify({ amount: 300 }),
+    });
+    assert.equal(convertRes.status, 200);
+    assert.equal(convertRes.data.customer.bana_credit, 200);
+    assert.equal(convertRes.data.customer.balance_due, 200);
+
+    // Cash payout of remaining 200 bana_credit
+    const payoutRes = await api(`/api/banana/farmers/${customer.id}/payout`, {
+      method: 'POST',
+      body: JSON.stringify({ payment_method: 'CASH', settle_full: true }),
+    });
+    assert.equal(payoutRes.status, 200);
+    assert.equal(payoutRes.data.customer.bana_credit, 0);
+
+    // Another banana intake with DEBT_OFFSET auto-clears remaining 200 item debt & adds surplus 400 to bana_credit
+    const bananaIn2 = await api('/api/banana/intakes', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        variety: 'Robusta (G9)',
+        net_weight_kg: 20,
+        rate_per_kg: 30,
+        payment_method: 'DEBT_OFFSET',
+      }),
+    });
+    assert.equal(bananaIn2.status, 201);
+    assert.equal(bananaIn2.data.intake.offset_to_debt, 200);
+    assert.equal(bananaIn2.data.intake.credited_amount, 400);
+    assert.equal(bananaIn2.data.customer.balance_due, 0);
+    assert.equal(bananaIn2.data.customer.bana_credit, 400);
+
+    const bananaSummary = await api('/api/banana/summary');
+    assert.equal(bananaSummary.status, 200);
+    assert.equal(bananaSummary.data.today.total_net_kg, 70);
+    assert.equal(bananaSummary.data.overall.total_bana_credit, 400);
+
     // 9. Verify product image_url update and DB-backed search suggestions
     const imgUpdate = await api(`/api/products/${product.id}`, {
       method: 'PUT',

@@ -5,6 +5,7 @@ import {
   LogOut,
   Package,
   Receipt,
+  Scale,
   Settings,
   ShoppingCart,
   Sprout,
@@ -15,6 +16,7 @@ import type { AdminUser, ShopSettings } from './types';
 import { LoginPage } from './components/LoginPage';
 import { DashboardView } from './components/DashboardView';
 import { BillingPOSView } from './components/BillingPOSView';
+import { BananaBillingView } from './components/BananaBillingView';
 import { InventoryView } from './components/InventoryView';
 import { CustomersView } from './components/CustomersView';
 import { SalesHistoryView } from './components/SalesHistoryView';
@@ -22,7 +24,7 @@ import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
 import { useRealtimeRefresh, useRealtimeStream } from './hooks/useRealtimeSync';
 
-type Tab = 'dashboard' | 'pos' | 'inventory' | 'customers' | 'sales' | 'reports' | 'settings';
+type Tab = 'dashboard' | 'pos' | 'banana' | 'inventory' | 'customers' | 'sales' | 'reports' | 'settings';
 
 export default function App() {
   const [admin, setAdmin] = useState<AdminUser | null>(null);
@@ -111,6 +113,7 @@ export default function App() {
   const navItems: { id: Tab; label: string; icon: typeof LayoutDashboard }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'pos', label: 'Billing Counter', icon: ShoppingCart },
+    { id: 'banana', label: 'Banana Billing', icon: Scale },
     { id: 'inventory', label: 'Inventory (In/Out)', icon: Package },
     { id: 'customers', label: 'Customers & Credit', icon: Users },
     { id: 'sales', label: 'Sales History', icon: Receipt },
@@ -185,6 +188,9 @@ export default function App() {
           )}
           {activeTab === 'pos' && (
             <BillingPOSView settings={settings} realtimeEvent={realtimeEvent} />
+          )}
+          {activeTab === 'banana' && (
+            <BananaBillingView settings={settings} realtimeEvent={realtimeEvent} />
           )}
           {activeTab === 'inventory' && <InventoryView realtimeEvent={realtimeEvent} />}
           {activeTab === 'customers' && (

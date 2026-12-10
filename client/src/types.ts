@@ -67,6 +67,7 @@ export interface CustomerSuggestion {
   farmer_id: string | null;
   address: string;
   balance_due: number;
+  bana_credit: number;
 }
 
 export interface CustomerMatch extends CustomerSuggestion {
@@ -98,6 +99,7 @@ export interface Customer {
   address: string;
   notes: string;
   balance_due: number;
+  bana_credit: number;
   total_purchased: number;
   total_paid: number;
   last_purchase_at: string | null;
@@ -131,6 +133,8 @@ export interface Sale {
   customer_aadhaar_number?: string | null;
   customer_farmer_id?: string | null;
   customer_balance_due?: number | null;
+  customer_bana_credit?: number | null;
+  banana_offset_applied?: number;
   subtotal: number;
   discount_amount: number;
   total_amount: number;
@@ -225,4 +229,77 @@ export interface DayDetailResponse {
   date: string;
   sales: Sale[];
   settlements: (CustomerPayment & { customer_name: string; customer_phone: string })[];
+}
+
+export type BananaPaymentMethod =
+  | 'BANA_CREDIT'
+  | 'DEBT_OFFSET'
+  | 'CASH'
+  | 'GPAY'
+  | 'PARTIAL_CASH'
+  | 'PARTIAL_GPAY';
+
+export interface BananaIntake {
+  id: number;
+  receipt_no: string;
+  customer_id: number;
+  customer_name?: string;
+  customer_phone?: string;
+  customer_farmer_id?: string | null;
+  customer_aadhaar_number?: string | null;
+  customer_address?: string;
+  customer_balance_due?: number;
+  customer_bana_credit?: number;
+  variety: string;
+  bunches: number;
+  gross_weight_kg: number;
+  deduction_kg: number;
+  net_weight_kg: number;
+  rate_per_kg: number;
+  total_amount: number;
+  payment_method: BananaPaymentMethod;
+  paid_now: number;
+  offset_to_debt: number;
+  credited_amount: number;
+  notes: string;
+  created_at: string;
+}
+
+export interface BananaSettlement {
+  id: number;
+  customer_id: number;
+  customer_name?: string;
+  customer_phone?: string;
+  customer_farmer_id?: string | null;
+  settlement_type: 'DEBT_OFFSET' | 'CASH_PAYOUT' | 'GPAY_PAYOUT';
+  amount: number;
+  sale_id: number | null;
+  note: string;
+  created_at: string;
+}
+
+export interface BananaSummaryResponse {
+  today: {
+    intake_count: number;
+    total_net_kg: number;
+    total_amount: number;
+    paid_now: number;
+    offset_to_debt: number;
+    credited_amount: number;
+  };
+  overall: {
+    intake_count: number;
+    total_net_kg: number;
+    total_amount: number;
+    paid_now: number;
+    offset_to_debt: number;
+    credited_amount: number;
+    total_debt_offset: number;
+    total_cash_payout: number;
+    total_gpay_payout: number;
+    farmers_with_bana_credit: number;
+    total_bana_credit: number;
+    total_item_debt_due: number;
+  };
+  activeFarmers: Customer[];
 }
