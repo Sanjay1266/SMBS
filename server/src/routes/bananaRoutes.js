@@ -10,8 +10,36 @@ function normalizeText(value) {
     .trim();
 }
 
-function normalizeIntake(row) {
+function normalizeIntakeItem(item) {
+  return {
+    id: Number(item.id || 0),
+    intake_id: Number(item.intake_id || 0),
+    variety: normalizeText(item.variety || 'Banana') || 'Banana',
+    bunches: Number(item.bunches || 0),
+    gross_weight_kg: round2(item.gross_weight_kg || 0),
+    deduction_kg: round2(item.deduction_kg || 0),
+    net_weight_kg: round2(item.net_weight_kg || 0),
+    rate_per_kg: round2(item.rate_per_kg || 0),
+    line_total: round2(item.line_total || 0),
+  };
+}
+
+function normalizeIntake(row, items = null) {
   if (!row) return row;
+  const fallbackItem = {
+    id: 0,
+    intake_id: Number(row.id),
+    variety: normalizeText(row.variety || 'Banana') || 'Banana',
+    bunches: Number(row.bunches || 0),
+    gross_weight_kg: round2(row.gross_weight_kg || 0),
+    deduction_kg: round2(row.deduction_kg || 0),
+    net_weight_kg: round2(row.net_weight_kg || 0),
+    rate_per_kg: round2(row.rate_per_kg || 0),
+    line_total: round2(row.total_amount || 0),
+  };
+  const resolvedItems =
+    Array.isArray(items) && items.length > 0 ? items.map(normalizeIntakeItem) : [fallbackItem];
+
   return {
     ...row,
     id: Number(row.id),
@@ -34,6 +62,140 @@ function normalizeIntake(row) {
       row.customer_bana_credit !== null && row.customer_bana_credit !== undefined
         ? Number(row.customer_bana_credit)
         : undefined,
+    items: resolvedItems,
+  };
+}
+
+async function enrichIntakesWithItems(db, rows) {
+  if (!rows || rows.length === 0) return [];
+  const ids = rows.map((r) => Number(r.id));
+  const placeholders = ids.map(() => '?').join(', ');
+  const itemRows = await db.all(
+    `SELECT * FROM banana_intake_items WHERE intake_id IN (${placeholders}) ORDER BY id ASC`,
+    ...ids
+  );
+  const byIntake = new Map();
+  for (const item of itemRows) {
+    const key = Number(item.intake_id);
+    if (!byIntake.has(key)) byIntake.set(key, []);
+    byIntake.get(key).push(item);
+  }
+  return rows.map((row) => normalizeIntake(row, byIntake.get(Number(row.id)) || null));
+}
+
+function parseAndValidateIntakePayload(body) {
+  const customerId = Number(body.customer_id);
+  if (!customerId || !Number.isFinite(customerId)) {
+    return { error: 'Select or add a farmer before saving banana weight billing.' };
+  }
+
+  const rawItems =
+    Array.isArray(body.items) && body.items.length > 0
+      ? body.items
+      : [
+          {
+            variety: body.variety,
+            bunches: body.bunches,
+            gross_weight_kg: body.gross_weight_kg,
+            deduction_kg: body.deduction_kg,
+            net_weight_kg: body.net_weight_kg,
+            rate_per_kg: body.rate_per_kg,
+          },
+        ];
+
+  const preparedItems = [];
+  for (let idx = 0; idx < rawItems.length; idx += 1) {
+    const line = rawItems[idx] || {};
+    const lineLabel = rawItems.length > 1 ? `Line ${idx + 1} (${line.variety || 'Banana'})` : `${line.variety || 'Banana'}`;
+    const variety = normalizeText(line.variety || 'Banana') || 'Banana';
+    const bunches = Math.max(0, Math.round(Number(line.bunches || 0)));
+    const rawGross = Number(line.gross_weight_kg || 0);
+    const rawDeduction = Number(line.deduction_kg || 0);
+    const grossWeightKg = Number.isFinite(rawGross) && rawGross >= 0 ? round2(rawGross) : -1;
+    const deductionKg = Number.isFinite(rawDeduction) && rawDeduction >= 0 ? round2(rawDeduction) : -1;
+
+    if (grossWeightKg < 0 || deductionKg < 0) {
+      return { error: `${lineLabel}: Gross weight and deduction cannot be negative.` };
+    }
+
+    let netWeightKg = round2(line.net_weight_kg || 0);
+    if (grossWeightKg > 0) {
+      netWeightKg = round2(grossWeightKg - deductionKg);
+    }
+    if (!Number.isFinite(netWeightKg) || netWeightKg <= 0) {
+      return { error: `${lineLabel}: Net banana weight (kg) must be greater than zero.` };
+    }
+
+    const ratePerKg = round2(line.rate_per_kg || 0);
+    if (!Number.isFinite(ratePerKg) || ratePerKg <= 0) {
+      return { error: `${lineLabel}: Rate per kg must be greater than zero.` };
+    }
+
+    const lineTotal = round2(netWeightKg * ratePerKg);
+    preparedItems.push({
+      variety,
+      bunches,
+      grossWeightKg,
+      deductionKg,
+      netWeightKg,
+      ratePerKg,
+      lineTotal,
+    });
+  }
+
+  const totalBunches = preparedItems.reduce((sum, i) => sum + i.bunches, 0);
+  const totalGrossKg = round2(preparedItems.reduce((sum, i) => sum + i.grossWeightKg, 0));
+  const totalDeductionKg = round2(preparedItems.reduce((sum, i) => sum + i.deductionKg, 0));
+  const totalNetKg = round2(preparedItems.reduce((sum, i) => sum + i.netWeightKg, 0));
+  const totalAmount = round2(preparedItems.reduce((sum, i) => sum + i.lineTotal, 0));
+  const effectiveRatePerKg = totalNetKg > 0 ? round2(totalAmount / totalNetKg) : 0;
+  const varietySummary = Array.from(new Set(preparedItems.map((i) => i.variety))).join(', ');
+
+  if (body.expected_total !== undefined && body.expected_total !== null) {
+    const expectedTotal = round2(body.expected_total);
+    if (!Number.isFinite(expectedTotal) || Math.abs(expectedTotal - totalAmount) > 0.05) {
+      return {
+        error: `Total mismatch (submitted ₹${expectedTotal}, calculated ₹${totalAmount}). Please verify weight & rate.`,
+      };
+    }
+  }
+
+  const paymentMethod = String(body.payment_method || 'BANA_CREDIT').toUpperCase();
+  const validMethods = ['BANA_CREDIT', 'DEBT_OFFSET', 'CASH', 'GPAY', 'PARTIAL_CASH', 'PARTIAL_GPAY'];
+  if (!validMethods.includes(paymentMethod)) {
+    return { error: 'Invalid settlement method for banana billing.' };
+  }
+
+  const applyToDebtFlag = Boolean(body.apply_to_debt) || paymentMethod === 'DEBT_OFFSET';
+  const notes = normalizeText(body.notes || '');
+  const rawBillDate = normalizeText(body.bill_date || '');
+  const billDate = rawBillDate || todayIsoLocal();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(billDate)) {
+    return { error: 'Bill date must be in YYYY-MM-DD format.' };
+  }
+  const customReceiptNo = normalizeText(body.receipt_no || '').toUpperCase();
+  if (customReceiptNo && customReceiptNo.length < 2) {
+    return { error: 'Bill number must be at least 2 characters.' };
+  }
+
+  return {
+    data: {
+      customerId,
+      preparedItems,
+      varietySummary,
+      totalBunches,
+      totalGrossKg,
+      totalDeductionKg,
+      totalNetKg,
+      effectiveRatePerKg,
+      totalAmount,
+      paymentMethod,
+      paidNowInput: body.paid_now,
+      applyToDebtFlag,
+      notes,
+      billDate,
+      customReceiptNo,
+    },
   };
 }
 
@@ -279,7 +441,7 @@ function createBananaRouter(db) {
 
     return res.json({
       farmer: normalizeFarmer(farmer),
-      bills: bills.map(normalizeIntake),
+      bills: await enrichIntakesWithItems(db, bills),
       settlements: settlements.map(normalizeSettlement),
     });
   });
@@ -438,7 +600,7 @@ function createBananaRouter(db) {
 
     return res.json({
       date: dateStr,
-      intakes: intakes.map(normalizeIntake),
+      intakes: await enrichIntakesWithItems(db, intakes),
       settlements: settlements.map(normalizeSettlement),
     });
   });
@@ -500,7 +662,7 @@ function createBananaRouter(db) {
       limit
     );
 
-    return res.json({ intakes: rows.map(normalizeIntake) });
+    return res.json({ intakes: await enrichIntakesWithItems(db, rows) });
   });
 
   router.get('/banana/intakes/:id', async (req, res) => {
@@ -517,7 +679,8 @@ function createBananaRouter(db) {
     );
     if (!row) return res.status(404).json({ error: 'Banana intake receipt not found.' });
     const settings = await db.get('SELECT * FROM shop_settings WHERE id = 1');
-    return res.json({ intake: normalizeIntake(row), settings });
+    const [enriched] = await enrichIntakesWithItems(db, [row]);
+    return res.json({ intake: enriched, settings });
   });
 
   router.get('/banana/settlements', async (req, res) => {
@@ -541,63 +704,27 @@ function createBananaRouter(db) {
   });
 
   router.post('/banana/intakes', async (req, res) => {
-    const body = req.body || {};
-    const customerId = Number(body.customer_id);
-    if (!customerId || !Number.isFinite(customerId)) {
-      return res.status(400).json({ error: 'Select or add a farmer before saving banana weight billing.' });
+    const parsed = parseAndValidateIntakePayload(req.body || {});
+    if (parsed.error) {
+      return res.status(400).json({ error: parsed.error });
     }
-
-    const variety = normalizeText(body.variety || 'Banana') || 'Banana';
-    const bunches = Math.max(0, Math.round(Number(body.bunches || 0)));
-    const rawGross = Number(body.gross_weight_kg || 0);
-    const rawDeduction = Number(body.deduction_kg || 0);
-    const grossWeightKg = Number.isFinite(rawGross) && rawGross >= 0 ? round2(rawGross) : -1;
-    const deductionKg = Number.isFinite(rawDeduction) && rawDeduction >= 0 ? round2(rawDeduction) : -1;
-
-    if (grossWeightKg < 0 || deductionKg < 0) {
-      return res.status(400).json({ error: 'Gross weight and deduction cannot be negative.' });
-    }
-
-    let netWeightKg = round2(body.net_weight_kg || 0);
-    if (grossWeightKg > 0) {
-      netWeightKg = round2(grossWeightKg - deductionKg);
-    }
-    if (!Number.isFinite(netWeightKg) || netWeightKg <= 0) {
-      return res.status(400).json({ error: 'Net banana weight (kg) must be greater than zero.' });
-    }
-
-    const ratePerKg = round2(body.rate_per_kg || 0);
-    if (!Number.isFinite(ratePerKg) || ratePerKg <= 0) {
-      return res.status(400).json({ error: 'Rate per kg must be greater than zero.' });
-    }
-
-    const totalAmount = round2(netWeightKg * ratePerKg);
-    if (body.expected_total !== undefined && body.expected_total !== null) {
-      const expectedTotal = round2(body.expected_total);
-      if (!Number.isFinite(expectedTotal) || Math.abs(expectedTotal - totalAmount) > 0.05) {
-        return res.status(400).json({
-          error: `Total mismatch (submitted ₹${expectedTotal}, calculated ₹${totalAmount}). Please verify weight & rate.`,
-        });
-      }
-    }
-
-    const paymentMethod = String(body.payment_method || 'BANA_CREDIT').toUpperCase();
-    const validMethods = ['BANA_CREDIT', 'DEBT_OFFSET', 'CASH', 'GPAY', 'PARTIAL_CASH', 'PARTIAL_GPAY'];
-    if (!validMethods.includes(paymentMethod)) {
-      return res.status(400).json({ error: 'Invalid settlement method for banana billing.' });
-    }
-
-    const applyToDebtFlag = Boolean(body.apply_to_debt) || paymentMethod === 'DEBT_OFFSET';
-    const notes = normalizeText(body.notes || '');
-    const rawBillDate = normalizeText(body.bill_date || '');
-    const billDate = rawBillDate || todayIsoLocal();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(billDate)) {
-      return res.status(400).json({ error: 'Bill date must be in YYYY-MM-DD format.' });
-    }
-    const customReceiptNo = normalizeText(body.receipt_no || '').toUpperCase();
-    if (customReceiptNo && customReceiptNo.length < 2) {
-      return res.status(400).json({ error: 'Bill number must be at least 2 characters.' });
-    }
+    const {
+      customerId,
+      preparedItems,
+      varietySummary,
+      totalBunches,
+      totalGrossKg,
+      totalDeductionKg,
+      totalNetKg,
+      effectiveRatePerKg,
+      totalAmount,
+      paymentMethod,
+      paidNowInput,
+      applyToDebtFlag,
+      notes,
+      billDate,
+      customReceiptNo,
+    } = parsed.data;
 
     try {
       const created = await db.transaction(async (tx) => {
@@ -615,7 +742,7 @@ function createBananaRouter(db) {
         if (paymentMethod === 'CASH' || paymentMethod === 'GPAY') {
           paidNow = totalAmount;
         } else if (paymentMethod === 'PARTIAL_CASH' || paymentMethod === 'PARTIAL_GPAY') {
-          const requestedPaid = round2(body.paid_now || 0);
+          const requestedPaid = round2(paidNowInput || 0);
           if (!Number.isFinite(requestedPaid) || requestedPaid <= 0 || requestedPaid >= totalAmount) {
             const err = new Error(
               `Partial payout must be greater than ₹0 and less than total value (₹${totalAmount}).`
@@ -659,12 +786,12 @@ function createBananaRouter(db) {
           receiptNo,
           billDate,
           customerId,
-          variety,
-          bunches,
-          grossWeightKg,
-          deductionKg,
-          netWeightKg,
-          ratePerKg,
+          varietySummary,
+          totalBunches,
+          totalGrossKg,
+          totalDeductionKg,
+          totalNetKg,
+          effectiveRatePerKg,
           totalAmount,
           paymentMethod,
           paidNow,
@@ -673,6 +800,23 @@ function createBananaRouter(db) {
           notes,
           req.admin.id
         );
+
+        const intakeId = intakeInfo.lastInsertRowid;
+        for (const item of preparedItems) {
+          await tx.run(
+            `INSERT INTO banana_intake_items (
+              intake_id, variety, bunches, gross_weight_kg, deduction_kg, net_weight_kg, rate_per_kg, line_total
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            intakeId,
+            item.variety,
+            item.bunches,
+            item.grossWeightKg,
+            item.deductionKg,
+            item.netWeightKg,
+            item.ratePerKg,
+            item.lineTotal
+          );
+        }
 
         const nextDebt = Math.max(0, round2(currentDebt - offsetToDebt));
         const nextBanaCredit = round2(currentBanaCredit + creditedAmount);
@@ -691,11 +835,12 @@ function createBananaRouter(db) {
         if (offsetToDebt > 0) {
           await tx.run(
             `INSERT INTO banana_settlements (
-              customer_id, settlement_type, amount, note, created_by
-            ) VALUES (?, 'DEBT_OFFSET', ?, ?, ?)`,
+              customer_id, settlement_type, amount, intake_id, note, created_by
+            ) VALUES (?, 'DEBT_OFFSET', ?, ?, ?, ?)`,
             customerId,
             offsetToDebt,
-            `Auto-adjusted toward item debt from ${receiptNo} (${netWeightKg} kg @ ₹${ratePerKg}/kg)`,
+            intakeId,
+            `Auto-adjusted toward item debt from ${receiptNo} (${totalNetKg} kg)`,
             req.admin.id
           );
         }
@@ -708,17 +853,256 @@ function createBananaRouter(db) {
            FROM banana_intakes bi
            JOIN customers c ON c.id = bi.customer_id
            WHERE bi.id = ?`,
-          intakeInfo.lastInsertRowid
+          intakeId
         );
+        const [enrichedIntake] = await enrichIntakesWithItems(tx, [savedIntake]);
         const updatedCustomer = await tx.get('SELECT * FROM customers WHERE id = ?', customerId);
 
         return {
-          intake: normalizeIntake(savedIntake),
+          intake: enrichedIntake,
           customer: normalizeFarmer(updatedCustomer),
         };
       });
 
       return res.status(201).json(created);
+    } catch (err) {
+      return res.status(err.status || 500).json({ error: err.message });
+    }
+  });
+
+  // Edit existing banana bill (supports changing varieties, weights, rates, bill_date, bill#, settlement, or farmer)
+  router.put('/banana/intakes/:id', async (req, res) => {
+    const intakeId = Number(req.params.id);
+    if (!intakeId || !Number.isFinite(intakeId)) {
+      return res.status(400).json({ error: 'Invalid banana bill ID.' });
+    }
+
+    const parsed = parseAndValidateIntakePayload(req.body || {});
+    if (parsed.error) {
+      return res.status(400).json({ error: parsed.error });
+    }
+
+    const {
+      customerId,
+      preparedItems,
+      varietySummary,
+      totalBunches,
+      totalGrossKg,
+      totalDeductionKg,
+      totalNetKg,
+      effectiveRatePerKg,
+      totalAmount,
+      paymentMethod,
+      paidNowInput,
+      applyToDebtFlag,
+      notes,
+      billDate,
+      customReceiptNo,
+    } = parsed.data;
+
+    try {
+      const updated = await db.transaction(async (tx) => {
+        const existing = await tx.get('SELECT * FROM banana_intakes WHERE id = ?', intakeId);
+        if (!existing) {
+          const err = new Error('Banana intake bill not found.');
+          err.status = 404;
+          throw err;
+        }
+
+        const receiptNo = customReceiptNo || existing.receipt_no;
+        if (receiptNo.toLowerCase() !== String(existing.receipt_no).toLowerCase()) {
+          const dupReceipt = await tx.get(
+            'SELECT id FROM banana_intakes WHERE LOWER(receipt_no) = LOWER(?) AND id != ?',
+            receiptNo,
+            intakeId
+          );
+          if (dupReceipt) {
+            const err = new Error(`Bill number ${receiptNo} already exists.`);
+            err.status = 409;
+            throw err;
+          }
+        }
+
+        let paidNow = 0;
+        if (paymentMethod === 'CASH' || paymentMethod === 'GPAY') {
+          paidNow = totalAmount;
+        } else if (paymentMethod === 'PARTIAL_CASH' || paymentMethod === 'PARTIAL_GPAY') {
+          const requestedPaid = round2(paidNowInput || 0);
+          if (!Number.isFinite(requestedPaid) || requestedPaid <= 0 || requestedPaid >= totalAmount) {
+            const err = new Error(
+              `Partial payout must be greater than ₹0 and less than total value (₹${totalAmount}).`
+            );
+            err.status = 400;
+            throw err;
+          }
+          paidNow = requestedPaid;
+        }
+
+        const oldCustomerId = Number(existing.customer_id);
+        const oldCustomer = await tx.get('SELECT * FROM customers WHERE id = ?', oldCustomerId);
+        if (!oldCustomer) {
+          const err = new Error('Original farmer record not found.');
+          err.status = 404;
+          throw err;
+        }
+
+        const revertedOldDebt = round2(Number(oldCustomer.balance_due) + Number(existing.offset_to_debt || 0));
+        const revertedOldTotalPaid = Math.max(
+          0,
+          round2(Number(oldCustomer.total_paid || 0) - Number(existing.offset_to_debt || 0))
+        );
+        const revertedOldCredit = round2(
+          Number(oldCustomer.bana_credit || 0) - Number(existing.credited_amount || 0)
+        );
+
+        let targetBaseDebt;
+        let targetBasePaid;
+        let targetBaseCredit;
+        let targetCustomerName = oldCustomer.name;
+
+        if (customerId !== oldCustomerId) {
+          if (revertedOldCredit < 0) {
+            const err = new Error(
+              `Cannot reassign farmer because ${oldCustomer.name} has already paid out or converted bana_credit from this bill.`
+            );
+            err.status = 400;
+            throw err;
+          }
+          const newCustomer = await tx.get('SELECT * FROM customers WHERE id = ?', customerId);
+          if (!newCustomer) {
+            const err = new Error('Selected farmer not found.');
+            err.status = 404;
+            throw err;
+          }
+          await tx.run(
+            `UPDATE customers
+             SET balance_due = ?, bana_credit = ?, total_paid = ?, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?`,
+            revertedOldDebt,
+            revertedOldCredit,
+            revertedOldTotalPaid,
+            oldCustomerId
+          );
+          targetBaseDebt = round2(newCustomer.balance_due);
+          targetBasePaid = round2(newCustomer.total_paid || 0);
+          targetBaseCredit = round2(newCustomer.bana_credit || 0);
+          targetCustomerName = newCustomer.name;
+        } else {
+          targetBaseDebt = revertedOldDebt;
+          targetBasePaid = revertedOldTotalPaid;
+          targetBaseCredit = revertedOldCredit;
+        }
+
+        if (paymentMethod === 'DEBT_OFFSET' && targetBaseDebt <= 0) {
+          const err = new Error(
+            `${targetCustomerName} has ₹0 pending item debt to offset. Choose "Add to bana_credit" or Cash/GPay.`
+          );
+          err.status = 400;
+          throw err;
+        }
+
+        const unpaidRemainder = Math.max(0, round2(totalAmount - paidNow));
+        const offsetToDebt = applyToDebtFlag ? Math.min(targetBaseDebt, unpaidRemainder) : 0;
+        const creditedAmount = Math.max(0, round2(unpaidRemainder - offsetToDebt));
+
+        const nextDebt = Math.max(0, round2(targetBaseDebt - offsetToDebt));
+        const nextBanaCredit = round2(targetBaseCredit + creditedAmount);
+        const nextTotalPaid = round2(targetBasePaid + offsetToDebt);
+
+        if (nextBanaCredit < 0) {
+          const err = new Error(
+            `Cannot reduce credited bana_credit below what ${targetCustomerName} has already converted or paid out.`
+          );
+          err.status = 400;
+          throw err;
+        }
+
+        await tx.run(
+          `UPDATE customers
+           SET balance_due = ?, bana_credit = ?, total_paid = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?`,
+          nextDebt,
+          nextBanaCredit,
+          nextTotalPaid,
+          customerId
+        );
+
+        await tx.run('DELETE FROM banana_settlements WHERE intake_id = ?', intakeId);
+        if (offsetToDebt > 0) {
+          await tx.run(
+            `INSERT INTO banana_settlements (
+              customer_id, settlement_type, amount, intake_id, note, created_by
+            ) VALUES (?, 'DEBT_OFFSET', ?, ?, ?, ?)`,
+            customerId,
+            offsetToDebt,
+            intakeId,
+            `Auto-adjusted toward item debt from ${receiptNo} (${totalNetKg} kg)`,
+            req.admin.id
+          );
+        }
+
+        await tx.run(
+          `UPDATE banana_intakes
+           SET receipt_no = ?, bill_date = ?, customer_id = ?, variety = ?, bunches = ?,
+               gross_weight_kg = ?, deduction_kg = ?, net_weight_kg = ?, rate_per_kg = ?,
+               total_amount = ?, payment_method = ?, paid_now = ?, offset_to_debt = ?,
+               credited_amount = ?, notes = ?
+           WHERE id = ?`,
+          receiptNo,
+          billDate,
+          customerId,
+          varietySummary,
+          totalBunches,
+          totalGrossKg,
+          totalDeductionKg,
+          totalNetKg,
+          effectiveRatePerKg,
+          totalAmount,
+          paymentMethod,
+          paidNow,
+          offsetToDebt,
+          creditedAmount,
+          notes,
+          intakeId
+        );
+
+        await tx.run('DELETE FROM banana_intake_items WHERE intake_id = ?', intakeId);
+        for (const item of preparedItems) {
+          await tx.run(
+            `INSERT INTO banana_intake_items (
+              intake_id, variety, bunches, gross_weight_kg, deduction_kg, net_weight_kg, rate_per_kg, line_total
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            intakeId,
+            item.variety,
+            item.bunches,
+            item.grossWeightKg,
+            item.deductionKg,
+            item.netWeightKg,
+            item.ratePerKg,
+            item.lineTotal
+          );
+        }
+
+        const savedIntake = await tx.get(
+          `SELECT bi.*, c.name AS customer_name, c.phone AS customer_phone,
+                  c.farmer_id AS customer_farmer_id, c.aadhaar_number AS customer_aadhaar_number,
+                  c.address AS customer_address, c.balance_due AS customer_balance_due,
+                  c.bana_credit AS customer_bana_credit
+           FROM banana_intakes bi
+           JOIN customers c ON c.id = bi.customer_id
+           WHERE bi.id = ?`,
+          intakeId
+        );
+        const [enrichedIntake] = await enrichIntakesWithItems(tx, [savedIntake]);
+        const updatedCustomer = await tx.get('SELECT * FROM customers WHERE id = ?', customerId);
+
+        return {
+          intake: enrichedIntake,
+          customer: normalizeFarmer(updatedCustomer),
+        };
+      });
+
+      return res.json(updated);
     } catch (err) {
       return res.status(err.status || 500).json({ error: err.message });
     }

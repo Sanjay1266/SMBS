@@ -4,6 +4,7 @@ import {
   ArrowRightLeft,
   Banknote,
   CheckCircle2,
+  Edit3,
   Printer,
   Receipt,
   Scale,
@@ -30,6 +31,7 @@ import type {
 interface BananaFarmersTabProps {
   realtimeEvent: RealtimeChangeEvent | null;
   onSelectReceipt: (intake: BananaIntake) => void;
+  onEditBill: (intake: BananaIntake) => void;
   onFarmerAddedOrUpdated: () => void;
   onConvertCreditToDebt: (farmer: Customer, amount?: number) => Promise<void>;
   onPayoutCredit: (farmer: Customer, method: 'CASH' | 'GPAY') => Promise<void>;
@@ -39,6 +41,7 @@ interface BananaFarmersTabProps {
 export function BananaFarmersTab({
   realtimeEvent,
   onSelectReceipt,
+  onEditBill,
   onFarmerAddedOrUpdated,
   onConvertCreditToDebt,
   onPayoutCredit,
@@ -759,14 +762,24 @@ export function BananaFarmersTab({
                               )}
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => onSelectReceipt(b)}
-                            className="p-2 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 cursor-pointer"
-                            title="View / Print / Download Receipt PDF"
-                          >
-                            <Printer className="w-4 h-4" />
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onEditBill(b)}
+                              className="p-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 cursor-pointer"
+                              title="Edit Bill"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onSelectReceipt(b)}
+                              className="p-2 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 cursor-pointer"
+                              title="View / Print / Download Receipt PDF"
+                            >
+                              <Printer className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ))

@@ -239,6 +239,18 @@ export type BananaPaymentMethod =
   | 'PARTIAL_CASH'
   | 'PARTIAL_GPAY';
 
+export interface BananaIntakeItem {
+  id: number;
+  intake_id: number;
+  variety: string;
+  bunches: number;
+  gross_weight_kg: number;
+  deduction_kg: number;
+  net_weight_kg: number;
+  rate_per_kg: number;
+  line_total: number;
+}
+
 export interface BananaIntake {
   id: number;
   receipt_no: string;
@@ -264,6 +276,7 @@ export interface BananaIntake {
   credited_amount: number;
   notes: string;
   created_at: string;
+  items?: BananaIntakeItem[];
 }
 
 export interface BananaSettlement {

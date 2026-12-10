@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
   CalendarDays,
+  Edit3,
   FileDown,
   FileText,
   Printer,
@@ -19,6 +20,7 @@ import { exportBananaReceiptPdf } from '../utils/reportPdf';
 interface BananaBillsSearchTabProps {
   settings: ShopSettings | null;
   realtimeEvent: RealtimeChangeEvent | null;
+  onEditBill: (intake: BananaIntake) => void;
 }
 
 const MODE_LABELS: Record<string, string> = {
@@ -38,7 +40,11 @@ function todayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
-export function BananaBillsSearchTab({ settings, realtimeEvent }: BananaBillsSearchTabProps) {
+export function BananaBillsSearchTab({
+  settings,
+  realtimeEvent,
+  onEditBill,
+}: BananaBillsSearchTabProps) {
   const [query, setQuery] = useState('');
   const [billDate, setBillDate] = useState('');
   const [bills, setBills] = useState<BananaIntake[]>([]);
@@ -279,6 +285,14 @@ export function BananaBillsSearchTab({ settings, realtimeEvent }: BananaBillsSea
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    onClick={() => onEditBill(selectedBill)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-bold cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    Edit Bill
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => exportBananaReceiptPdf({ intake: selectedBill, settings })}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-emerald-900 hover:bg-emerald-50 text-xs font-bold cursor-pointer"
                   >
@@ -332,12 +346,14 @@ export function BananaBillsSearchTab({ settings, realtimeEvent }: BananaBillsSea
 
                     <div className="bg-stone-50 border border-stone-200 rounded-xl p-3">
                       <div className="text-[10px] uppercase font-semibold text-stone-500">
-                        Rate per kg
+                        {selectedBill.items && selectedBill.items.length > 1
+                          ? 'Avg Rate / kg'
+                          : 'Rate per kg'}
                       </div>
                       <div className="text-base font-bold text-stone-900 mt-0.5">
                         {formatCurrency(selectedBill.rate_per_kg)}/kg
                       </div>
-                      <div className="text-[11px] text-stone-500 mt-0.5">
+                      <div className="text-[11px] text-stone-500 mt-0.5 truncate">
                         {selectedBill.variety}
                       </div>
                     </div>
@@ -350,10 +366,57 @@ export function BananaBillsSearchTab({ settings, realtimeEvent }: BananaBillsSea
                         {formatCurrency(selectedBill.total_amount)}
                       </div>
                       <div className="text-[11px] text-stone-300 mt-0.5">
-                        {selectedBill.net_weight_kg} × ₹{selectedBill.rate_per_kg}
+                        {selectedBill.net_weight_kg} kg •{' '}
+                        {selectedBill.items?.length || 1}{' '}
+                        {selectedBill.items && selectedBill.items.length > 1 ? 'varieties' : 'variety'}
                       </div>
                     </div>
                   </div>
+
+                  {selectedBill.items && selectedBill.items.length > 0 && (
+                    <div className="mt-3 border border-stone-200 rounded-xl overflow-hidden">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="bg-stone-100 text-stone-600 uppercase text-[10px]">
+                            <th className="py-2 px-3 text-left">Variety</th>
+                            <th className="py-2 px-3 text-right">Bunches</th>
+                            <th className="py-2 px-3 text-right">Gross kg</th>
+                            <th className="py-2 px-3 text-right">Tare kg</th>
+                            <th className="py-2 px-3 text-right">Net kg</th>
+                            <th className="py-2 px-3 text-right">Rate/kg</th>
+                            <th className="py-2 px-3 text-right">Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-stone-100">
+                          {selectedBill.items.map((line, idx) => (
+                            <tr key={`${line.id}-${idx}`}>
+                              <td className="py-2 px-3 font-semibold text-stone-900">
+                                {line.variety}
+                              </td>
+                              <td className="py-2 px-3 text-right text-stone-600">
+                                {line.bunches || '-'}
+                              </td>
+                              <td className="py-2 px-3 text-right text-stone-600">
+                                {line.gross_weight_kg > 0 ? line.gross_weight_kg : '-'}
+                              </td>
+                              <td className="py-2 px-3 text-right text-stone-600">
+                                {line.deduction_kg > 0 ? line.deduction_kg : '-'}
+                              </td>
+                              <td className="py-2 px-3 text-right font-semibold text-emerald-800">
+                                {line.net_weight_kg} kg
+                              </td>
+                              <td className="py-2 px-3 text-right text-stone-700">
+                                {formatCurrency(line.rate_per_kg)}
+                              </td>
+                              <td className="py-2 px-3 text-right font-bold text-stone-900">
+                                {formatCurrency(line.line_total)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
 
                 {/* Settlement & Farmer Two-Column Summary */}

@@ -5,11 +5,14 @@ import {
   Banknote,
   CalendarDays,
   CheckCircle2,
+  Edit3,
   FileDown,
+  Plus,
   Printer,
   Scale,
   Search,
   Smartphone,
+  Trash2,
   UserPlus,
   Users,
   Wallet,
@@ -54,8 +57,42 @@ interface BananaBillingViewProps {
 
 const VARIETIES = ['Banana', 'Poovan', 'Robusta (G9)', 'Rasthali', 'Karpooravalli', 'Nendran', 'Red Banana'];
 
+interface VarietyLineInput {
+  key: string;
+  variety: string;
+  bunches: string;
+  grossWeight: string;
+  deductionWeight: string;
+  directNetWeight: string;
+  ratePerKg: string;
+}
+
+function makeEmptyVarietyLine(defaultVariety = 'Banana'): VarietyLineInput {
+  return {
+    key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    variety: defaultVariety,
+    bunches: '',
+    grossWeight: '',
+    deductionWeight: '',
+    directNetWeight: '',
+    ratePerKg: '',
+  };
+}
+
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function computeLineStats(line: VarietyLineInput) {
+  const grossNum = Number(line.grossWeight || 0);
+  const tareNum = Number(line.deductionWeight || 0);
+  const usingGross = line.grossWeight.trim() !== '' && grossNum > 0;
+  const netKg = usingGross
+    ? Math.max(0, round2(grossNum - (Number.isFinite(tareNum) ? tareNum : 0)))
+    : Math.max(0, round2(Number(line.directNetWeight || 0) || 0));
+  const rateNum = Number(line.ratePerKg || 0);
+  const lineTotal = netKg > 0 && Number.isFinite(rateNum) && rateNum > 0 ? round2(netKg * rateNum) : 0;
+  return { usingGross, grossNum, tareNum, netKg, rateNum, lineTotal };
 }
 
 export function BananaBillingView({ settings, realtimeEvent }: BananaBillingViewProps) {
@@ -70,17 +107,15 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
   // Module sub-tabs
   const [moduleTab, setModuleTab] = useState<'billing' | 'search' | 'farmers' | 'reports'>('billing');
 
-  // Farmer selection & intake weight form
+  // Farmer selection & intake weight form (supports multi-variety & editing)
+  const [editingIntake, setEditingIntake] = useState<BananaIntake | null>(null);
   const [selectedFarmerId, setSelectedFarmerId] = useState<number | ''>('');
   const [farmerSearch, setFarmerSearch] = useState('');
   const [billDate, setBillDate] = useState(todayIsoLocal);
   const [receiptNo, setReceiptNo] = useState('');
-  const [variety, setVariety] = useState('Banana');
-  const [bunches, setBunches] = useState('');
-  const [grossWeight, setGrossWeight] = useState('');
-  const [deductionWeight, setDeductionWeight] = useState('');
-  const [directNetWeight, setDirectNetWeight] = useState('');
-  const [ratePerKg, setRatePerKg] = useState('');
+  const [varietyLines, setVarietyLines] = useState<VarietyLineInput[]>(() => [
+    makeEmptyVarietyLine('Banana'),
+  ]);
   const [paymentMethod, setPaymentMethod] = useState<BananaPaymentMethod>('BANA_CREDIT');
   const [partialPaid, setPartialPaid] = useState('');
   const [applyToDebtAlso, setApplyToDebtAlso] = useState(true);
@@ -179,22 +214,28 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
 
   const newPhoneCheck = useMemo(() => validatePhoneNumber(newPhone), [newPhone]);
 
-  const grossNum = Number(grossWeight || 0);
-  const tareNum = Number(deductionWeight || 0);
-  const usingGross = grossWeight.trim() !== '' && grossNum > 0;
-  const computedNetKg = useMemo(() => {
-    if (usingGross) {
-      return Math.max(0, round2(grossNum - (Number.isFinite(tareNum) ? tareNum : 0)));
-    }
-    const direct = Number(directNetWeight || 0);
-    return Number.isFinite(direct) && direct > 0 ? round2(direct) : 0;
-  }, [usingGross, grossNum, tareNum, directNetWeight]);
+  const lineStats = useMemo(() => varietyLines.map(computeLineStats), [varietyLines]);
+  const computedNetKg = useMemo(
+    () => round2(lineStats.reduce((sum, s) => sum + s.netKg, 0)),
+    [lineStats]
+  );
+  const totalValue = useMemo(
+    () => round2(lineStats.reduce((sum, s) => sum + s.lineTotal, 0)),
+    [lineStats]
+  );
 
-  const rateNum = Number(ratePerKg || 0);
-  const totalValue =
-    computedNetKg > 0 && Number.isFinite(rateNum) && rateNum > 0
-      ? round2(computedNetKg * rateNum)
-      : 0;
+  const isEditingSameFarmer =
+    Boolean(editingIntake && selectedFarmer && editingIntake.customer_id === selectedFarmer.id);
+  const effectiveFarmerDebt = selectedFarmer
+    ? round2(
+        selectedFarmer.balance_due + (isEditingSameFarmer ? editingIntake?.offset_to_debt || 0 : 0)
+      )
+    : 0;
+  const effectiveFarmerBanaCreditBase = selectedFarmer
+    ? round2(
+        selectedFarmer.bana_credit - (isEditingSameFarmer ? editingIntake?.credited_amount || 0 : 0)
+      )
+    : 0;
 
   let paidNowPreview = 0;
   if (paymentMethod === 'CASH' || paymentMethod === 'GPAY') {
@@ -205,28 +246,34 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
 
   const unpaidRemainder = Math.max(0, round2(totalValue - paidNowPreview));
   const shouldOffsetDebt =
-    (paymentMethod === 'DEBT_OFFSET' || applyToDebtAlso) &&
-    Boolean(selectedFarmer && selectedFarmer.balance_due > 0);
-  const offsetPreview = shouldOffsetDebt
-    ? Math.min(round2(selectedFarmer?.balance_due || 0), unpaidRemainder)
-    : 0;
+    (paymentMethod === 'DEBT_OFFSET' || applyToDebtAlso) && effectiveFarmerDebt > 0;
+  const offsetPreview = shouldOffsetDebt ? Math.min(effectiveFarmerDebt, unpaidRemainder) : 0;
   const addedToBanaCredit = Math.max(0, round2(unpaidRemainder - offsetPreview));
 
   const formValidationError = useMemo(() => {
     if (!selectedFarmer) return 'Select or add a farmer from the database.';
-    if (grossWeight.trim() !== '' && (!Number.isFinite(grossNum) || grossNum < 0)) {
-      return 'Gross weight cannot be negative.';
+    if (varietyLines.length === 0) return 'Add at least one banana variety line.';
+    for (let idx = 0; idx < varietyLines.length; idx += 1) {
+      const line = varietyLines[idx];
+      const st = lineStats[idx];
+      const label = varietyLines.length > 1 ? `Line ${idx + 1} (${line.variety || 'Banana'})` : `${line.variety || 'Banana'}`;
+      if (!line.variety.trim()) {
+        return `${label}: Enter variety name.`;
+      }
+      if (line.grossWeight.trim() !== '' && (!Number.isFinite(st.grossNum) || st.grossNum < 0)) {
+        return `${label}: Gross weight cannot be negative.`;
+      }
+      if (line.deductionWeight.trim() !== '' && (!Number.isFinite(st.tareNum) || st.tareNum < 0)) {
+        return `${label}: Tare / stalk deduction cannot be negative.`;
+      }
+      if (st.netKg <= 0) {
+        return `${label}: Net weight (kg) must be greater than zero.`;
+      }
+      if (!Number.isFinite(st.rateNum) || st.rateNum <= 0) {
+        return `${label}: Rate per kg must be greater than ₹0.`;
+      }
     }
-    if (deductionWeight.trim() !== '' && (!Number.isFinite(tareNum) || tareNum < 0)) {
-      return 'Tare / stalk deduction cannot be negative.';
-    }
-    if (computedNetKg <= 0) {
-      return 'Enter positive net banana weight (kg) or gross weight minus tare.';
-    }
-    if (!Number.isFinite(rateNum) || rateNum <= 0) {
-      return 'Enter a valid rate per kg (greater than ₹0).';
-    }
-    if (paymentMethod === 'DEBT_OFFSET' && selectedFarmer.balance_due <= 0) {
+    if (paymentMethod === 'DEBT_OFFSET' && effectiveFarmerDebt <= 0) {
       return `${selectedFarmer.name} has ₹0 pending item debt to offset.`;
     }
     if (paymentMethod === 'PARTIAL_CASH' || paymentMethod === 'PARTIAL_GPAY') {
@@ -238,13 +285,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
     return '';
   }, [
     selectedFarmer,
-    grossWeight,
-    grossNum,
-    deductionWeight,
-    tareNum,
-    computedNetKg,
-    rateNum,
+    varietyLines,
+    lineStats,
     paymentMethod,
+    effectiveFarmerDebt,
     partialPaid,
     totalValue,
   ]);
@@ -301,6 +345,78 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
     }
   }
 
+  function resetIntakeForm() {
+    setEditingIntake(null);
+    setReceiptNo('');
+    setBillDate(todayIsoLocal());
+    setVarietyLines([makeEmptyVarietyLine('Banana')]);
+    setPaymentMethod('BANA_CREDIT');
+    setPartialPaid('');
+    setApplyToDebtAlso(true);
+    setNotes('');
+  }
+
+  function startEditingBill(intake: BananaIntake) {
+    setError('');
+    setSuccessMsg('');
+    setReceiptModal(null);
+    setEditingIntake(intake);
+    setSelectedFarmerId(intake.customer_id);
+    setFarmerSearch(intake.customer_name || '');
+    setBillDate(intake.bill_date || todayIsoLocal());
+    setReceiptNo(intake.receipt_no);
+
+    const sourceItems =
+      intake.items && intake.items.length > 0
+        ? intake.items
+        : [
+            {
+              id: 0,
+              intake_id: intake.id,
+              variety: intake.variety || 'Banana',
+              bunches: intake.bunches || 0,
+              gross_weight_kg: intake.gross_weight_kg || 0,
+              deduction_kg: intake.deduction_kg || 0,
+              net_weight_kg: intake.net_weight_kg,
+              rate_per_kg: intake.rate_per_kg,
+              line_total: intake.total_amount,
+            },
+          ];
+
+    setVarietyLines(
+      sourceItems.map((it, idx) => ({
+        key: `${intake.id}-${idx}-${Date.now()}`,
+        variety: it.variety || 'Banana',
+        bunches: it.bunches > 0 ? String(it.bunches) : '',
+        grossWeight: it.gross_weight_kg > 0 ? String(it.gross_weight_kg) : '',
+        deductionWeight: it.deduction_kg > 0 ? String(it.deduction_kg) : '',
+        directNetWeight: it.gross_weight_kg > 0 ? '' : String(it.net_weight_kg),
+        ratePerKg: String(it.rate_per_kg),
+      }))
+    );
+
+    setPaymentMethod(intake.payment_method);
+    setPartialPaid(intake.paid_now > 0 ? String(intake.paid_now) : '');
+    setApplyToDebtAlso(intake.offset_to_debt > 0 || intake.payment_method === 'DEBT_OFFSET');
+    setNotes(intake.notes || '');
+    setModuleTab('billing');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function updateVarietyLine(key: string, patch: Partial<VarietyLineInput>) {
+    setVarietyLines((prev) => prev.map((line) => (line.key === key ? { ...line, ...patch } : line)));
+  }
+
+  function addVarietyLine() {
+    const used = new Set(varietyLines.map((l) => l.variety));
+    const nextVariety = VARIETIES.find((v) => !used.has(v)) || 'Poovan';
+    setVarietyLines((prev) => [...prev, makeEmptyVarietyLine(nextVariety)]);
+  }
+
+  function removeVarietyLine(key: string) {
+    setVarietyLines((prev) => (prev.length > 1 ? prev.filter((l) => l.key !== key) : prev));
+  }
+
   async function handleSaveIntake(e: FormEvent) {
     e.preventDefault();
     setError('');
@@ -310,46 +426,50 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
       return;
     }
 
+    const itemsPayload = varietyLines.map((line, idx) => {
+      const st = lineStats[idx];
+      return {
+        variety: line.variety.trim() || 'Banana',
+        bunches: line.bunches ? Number(line.bunches) : 0,
+        gross_weight_kg: st.usingGross ? st.grossNum : 0,
+        deduction_kg: st.usingGross ? (Number.isFinite(st.tareNum) ? st.tareNum : 0) : 0,
+        net_weight_kg: st.netKg,
+        rate_per_kg: round2(st.rateNum),
+      };
+    });
+
     setSubmitting(true);
     try {
-      const res = await apiFetch<{ intake: BananaIntake; customer: Customer }>(
-        '/api/banana/intakes',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            customer_id: selectedFarmer.id,
-            bill_date: billDate,
-            receipt_no: receiptNo.trim() || undefined,
-            variety,
-            bunches: bunches ? Number(bunches) : 0,
-            gross_weight_kg: usingGross ? grossNum : 0,
-            deduction_kg: usingGross ? (Number.isFinite(tareNum) ? tareNum : 0) : 0,
-            net_weight_kg: computedNetKg,
-            rate_per_kg: round2(rateNum),
-            expected_total: totalValue,
-            payment_method: paymentMethod,
-            paid_now:
-              paymentMethod === 'PARTIAL_CASH' || paymentMethod === 'PARTIAL_GPAY'
-                ? paidNowPreview
-                : undefined,
-            apply_to_debt: paymentMethod === 'DEBT_OFFSET' || applyToDebtAlso,
-            notes,
-          }),
-        }
-      );
+      const isEdit = Boolean(editingIntake);
+      const endpoint = isEdit
+        ? `/api/banana/intakes/${editingIntake!.id}`
+        : '/api/banana/intakes';
+      const res = await apiFetch<{ intake: BananaIntake; customer: Customer }>(endpoint, {
+        method: isEdit ? 'PUT' : 'POST',
+        body: JSON.stringify({
+          customer_id: selectedFarmer.id,
+          bill_date: billDate,
+          receipt_no: receiptNo.trim() || undefined,
+          items: itemsPayload,
+          expected_total: totalValue,
+          payment_method: paymentMethod,
+          paid_now:
+            paymentMethod === 'PARTIAL_CASH' || paymentMethod === 'PARTIAL_GPAY'
+              ? paidNowPreview
+              : undefined,
+          apply_to_debt: paymentMethod === 'DEBT_OFFSET' || applyToDebtAlso,
+          notes,
+        }),
+      });
 
       setReceiptModal(res.intake);
-      setReceiptNo('');
-      setBunches('');
-      setGrossWeight('');
-      setDeductionWeight('');
-      setDirectNetWeight('');
-      setPartialPaid('');
-      setNotes('');
+      resetIntakeForm();
       setSuccessMsg(
-        `Saved ${res.intake.receipt_no} (${res.intake.net_weight_kg} kg = ${formatCurrency(
-          res.intake.total_amount
-        )}). ${
+        `${isEdit ? 'Updated' : 'Saved'} ${res.intake.receipt_no} (${
+          res.intake.items?.length || 1
+        } ${res.intake.items && res.intake.items.length > 1 ? 'varieties' : 'variety'}, ${
+          res.intake.net_weight_kg
+        } kg = ${formatCurrency(res.intake.total_amount)}). ${
           res.intake.offset_to_debt > 0
             ? `Offset ${formatCurrency(res.intake.offset_to_debt)} item debt. `
             : ''
@@ -559,13 +679,18 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
       </div>
 
       {moduleTab === 'search' && (
-        <BananaBillsSearchTab settings={settings} realtimeEvent={realtimeEvent} />
+        <BananaBillsSearchTab
+          settings={settings}
+          realtimeEvent={realtimeEvent}
+          onEditBill={startEditingBill}
+        />
       )}
 
       {moduleTab === 'farmers' && (
         <BananaFarmersTab
           realtimeEvent={realtimeEvent}
           onSelectReceipt={(intake) => setReceiptModal(intake)}
+          onEditBill={startEditingBill}
           onFarmerAddedOrUpdated={() => loadAll()}
           onConvertCreditToDebt={(farmer, amount) =>
             handleConvertBanaCreditToDebt(farmer, amount !== undefined, amount)
@@ -585,15 +710,33 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
 
       {moduleTab === 'billing' && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Left: New Banana Weight Billing Entry */}
+        {/* Left: New / Edit Banana Weight Billing Entry */}
         <form
           onSubmit={handleSaveIntake}
-          className="xl:col-span-5 bg-white rounded-2xl border border-stone-200 p-5 space-y-4 shadow-xs"
+          className={`xl:col-span-5 bg-white rounded-2xl border p-5 space-y-4 shadow-xs ${
+            editingIntake ? 'border-amber-400 ring-2 ring-amber-200' : 'border-stone-200'
+          }`}
         >
+          {editingIntake && (
+            <div className="bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-950">
+              <div>
+                <span className="font-bold">Editing Bill: </span>
+                <span className="font-mono font-bold">{editingIntake.receipt_no}</span>
+              </div>
+              <button
+                type="button"
+                onClick={resetIntakeForm}
+                className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 font-semibold hover:bg-amber-100 cursor-pointer"
+              >
+                Cancel Edit
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center justify-between border-b border-stone-200 pb-3">
             <div className="flex items-center gap-2 font-bold text-stone-900">
               <Scale className="w-4 h-4 text-emerald-700" />
-              New Banana Weight Billing
+              {editingIntake ? 'Edit Banana Weight Bill' : 'New Banana Weight Billing'}
             </div>
             <button
               type="button"
@@ -725,110 +868,178 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
             )}
           </div>
 
-          {/* Variety & Bunches */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Banana Variety
-              </label>
-              <select
-                value={VARIETIES.includes(variety) ? variety : 'Other'}
-                onChange={(e) => setVariety(e.target.value === 'Other' ? '' : e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-sm"
+          {/* Multi-Variety Weight & Rate Rows */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wide text-stone-600">
+                Banana Varieties ({varietyLines.length})
+              </span>
+              <button
+                type="button"
+                onClick={addVarietyLine}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold cursor-pointer"
               >
-                {VARIETIES.map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Bunches / Crates (opt.)
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={bunches}
-                onChange={(e) => setBunches(e.target.value)}
-                placeholder="e.g. 24"
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-              />
-            </div>
-          </div>
-
-          {/* Weight & Rate Inputs */}
-          <div className="space-y-3 bg-stone-50 p-3 rounded-xl border border-stone-200">
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-semibold text-stone-600 mb-1">
-                  Gross Weight (kg, opt.)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={grossWeight}
-                  onChange={(e) => setGrossWeight(e.target.value)}
-                  placeholder="Optional gross"
-                  className="w-full px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-stone-600 mb-1">
-                  Tare / Stalk Deduction (kg)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  disabled={!usingGross}
-                  value={deductionWeight}
-                  onChange={(e) => setDeductionWeight(e.target.value)}
-                  placeholder="0"
-                  className="w-full px-3 py-1.5 rounded-lg border border-stone-300 bg-white disabled:bg-stone-100 text-sm"
-                />
-              </div>
+                <Plus className="w-3.5 h-3.5" />
+                Add Another Variety
+              </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
-                  Net Weight (kg) *
-                </label>
-                <input
-                  type="number"
-                  min="0.1"
-                  step="any"
-                  readOnly={usingGross}
-                  value={usingGross ? String(computedNetKg) : directNetWeight}
-                  onChange={(e) => setDirectNetWeight(e.target.value)}
-                  placeholder="Enter net kg"
-                  className={`w-full px-3 py-2 rounded-xl border text-sm font-bold ${
-                    usingGross
-                      ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                      : 'bg-white border-stone-300 text-stone-900'
-                  }`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
-                  Rate per kg (₹) *
-                </label>
-                <input
-                  type="number"
-                  min="0.1"
-                  step="any"
-                  required
-                  value={ratePerKg}
-                  onChange={(e) => setRatePerKg(e.target.value)}
-                  placeholder="e.g. 28"
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-sm font-bold"
-                />
-              </div>
-            </div>
+            {varietyLines.map((line, idx) => {
+              const st = lineStats[idx];
+              const isPreset = VARIETIES.includes(line.variety);
+              return (
+                <div
+                  key={line.key}
+                  className="bg-stone-50 p-3 rounded-xl border border-stone-200 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase text-stone-500">
+                      Variety #{idx + 1}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-emerald-800">
+                        {st.netKg} kg • {formatCurrency(st.lineTotal)}
+                      </span>
+                      {varietyLines.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeVarietyLine(line.key)}
+                          className="p-1 rounded hover:bg-red-100 text-red-600 cursor-pointer"
+                          title="Remove variety line"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                        Variety *
+                      </label>
+                      <select
+                        value={isPreset ? line.variety : 'Custom'}
+                        onChange={(e) =>
+                          updateVarietyLine(line.key, {
+                            variety: e.target.value === 'Custom' ? '' : e.target.value,
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs"
+                      >
+                        {VARIETIES.map((v) => (
+                          <option key={v} value={v}>
+                            {v}
+                          </option>
+                        ))}
+                        <option value="Custom">Custom Variety...</option>
+                      </select>
+                      {!isPreset && (
+                        <input
+                          type="text"
+                          value={line.variety}
+                          onChange={(e) => updateVarietyLine(line.key, { variety: e.target.value })}
+                          placeholder="Type variety name..."
+                          className="mt-1.5 w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs"
+                        />
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                        Bunches / Crates (opt.)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={line.bunches}
+                        onChange={(e) => updateVarietyLine(line.key, { bunches: e.target.value })}
+                        placeholder="e.g. 12"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                        Gross Wt (kg, opt.)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={line.grossWeight}
+                        onChange={(e) =>
+                          updateVarietyLine(line.key, { grossWeight: e.target.value })
+                        }
+                        placeholder="Optional"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                        Tare / Stalk (kg)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        disabled={!st.usingGross}
+                        value={line.deductionWeight}
+                        onChange={(e) =>
+                          updateVarietyLine(line.key, { deductionWeight: e.target.value })
+                        }
+                        placeholder="0"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white disabled:bg-stone-100 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                        Net Weight (kg) *
+                      </label>
+                      <input
+                        type="number"
+                        min="0.1"
+                        step="any"
+                        readOnly={st.usingGross}
+                        value={st.usingGross ? String(st.netKg) : line.directNetWeight}
+                        onChange={(e) =>
+                          updateVarietyLine(line.key, { directNetWeight: e.target.value })
+                        }
+                        placeholder="Enter net kg"
+                        className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold ${
+                          st.usingGross
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                            : 'bg-white border-stone-300 text-stone-900'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                        Rate per kg (₹) *
+                      </label>
+                      <input
+                        type="number"
+                        min="0.1"
+                        step="any"
+                        required
+                        value={line.ratePerKg}
+                        onChange={(e) =>
+                          updateVarietyLine(line.key, { ratePerKg: e.target.value })
+                        }
+                        placeholder="e.g. 28"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-bold"
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
           {/* Settlement Mode */}
@@ -850,7 +1061,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               </button>
               <button
                 type="button"
-                disabled={!selectedFarmer || selectedFarmer.balance_due <= 0}
+                disabled={!selectedFarmer || effectiveFarmerDebt <= 0}
                 onClick={() => setPaymentMethod('DEBT_OFFSET')}
                 className={`py-2 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer disabled:opacity-45 ${
                   paymentMethod === 'DEBT_OFFSET'
@@ -925,7 +1136,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
             )}
 
             {selectedFarmer &&
-              selectedFarmer.balance_due > 0 &&
+              effectiveFarmerDebt > 0 &&
               paymentMethod !== 'DEBT_OFFSET' &&
               paymentMethod !== 'CASH' &&
               paymentMethod !== 'GPAY' && (
@@ -938,7 +1149,7 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                   />
                   <span>
                     Auto-apply towards {selectedFarmer.name}&apos;s pending item debt (
-                    <strong>{formatCurrency(selectedFarmer.balance_due)}</strong>) first, and put leftover into{' '}
+                    <strong>{formatCurrency(effectiveFarmerDebt)}</strong>) first, and put leftover into{' '}
                     <code>bana_credit</code>.
                   </span>
                 </label>
@@ -956,7 +1167,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
           {/* Calculation Preview */}
           <div className="bg-stone-50 rounded-xl p-3.5 border border-stone-200 space-y-1 text-xs">
             <div className="flex justify-between font-bold text-sm text-stone-900">
-              <span>Total Banana Value ({computedNetKg} kg × ₹{rateNum || 0})</span>
+              <span>
+                Total Banana Value ({varietyLines.length}{' '}
+                {varietyLines.length > 1 ? 'varieties' : 'variety'} • {computedNetKg} kg)
+              </span>
               <span>{formatCurrency(totalValue)}</span>
             </div>
             <div className="flex justify-between text-stone-600">
@@ -976,10 +1190,11 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
             {selectedFarmer && (
               <div className="flex justify-between pt-1.5 border-t border-stone-200 text-[11px] font-semibold">
                 <span className="text-emerald-900">
-                  New bana_credit: {formatCurrency(selectedFarmer.bana_credit + addedToBanaCredit)}
+                  New bana_credit:{' '}
+                  {formatCurrency(Math.max(0, effectiveFarmerBanaCreditBase + addedToBanaCredit))}
                 </span>
                 <span className="text-amber-800">
-                  New Item Debt: {formatCurrency(Math.max(0, selectedFarmer.balance_due - offsetPreview))}
+                  New Item Debt: {formatCurrency(Math.max(0, effectiveFarmerDebt - offsetPreview))}
                 </span>
               </div>
             )}
@@ -991,8 +1206,10 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
             className="w-full py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold text-sm shadow-sm cursor-pointer"
           >
             {submitting
-              ? 'Saving Receipt...'
-              : `Save Banana Intake Receipt • ${formatCurrency(totalValue)}`}
+              ? 'Saving...'
+              : editingIntake
+                ? `Save Bill Changes • ${formatCurrency(totalValue)}`
+                : `Save Banana Intake Receipt • ${formatCurrency(totalValue)}`}
           </button>
         </form>
 
@@ -1150,17 +1367,30 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                             )}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setReceiptModal(item);
-                          }}
-                          className="p-2 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 cursor-pointer"
-                          title="View / Print / Download Receipt PDF"
-                        >
-                          <Printer className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              startEditingBill(item);
+                            }}
+                            className="p-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 cursor-pointer"
+                            title="Edit Bill"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setReceiptModal(item);
+                            }}
+                            className="p-2 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 cursor-pointer"
+                            title="View / Print / Download Receipt PDF"
+                          >
+                            <Printer className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ))
@@ -1402,6 +1632,14 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => startEditingBill(receiptModal)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100 text-sm font-semibold cursor-pointer"
+                >
+                  <Edit3 className="w-4 h-4" />
+                  Edit Bill
+                </button>
+                <button
+                  type="button"
                   onClick={() => exportBananaReceiptPdf({ intake: receiptModal, settings })}
                   className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-emerald-700 text-emerald-800 hover:bg-emerald-50 text-sm font-semibold cursor-pointer"
                 >
@@ -1508,30 +1746,72 @@ export function BananaBillingView({ settings, realtimeEvent }: BananaBillingView
                         </tr>
                       </thead>
                       <tbody>
-                        <tr>
-                          <td className="py-2.5 px-3 font-medium text-stone-900">
-                            {receiptModal.variety}
-                          </td>
-                          <td className="py-2.5 px-3 text-right">{receiptModal.bunches || '-'}</td>
-                          <td className="py-2.5 px-3 text-right">
-                            {receiptModal.gross_weight_kg > 0
-                              ? `${receiptModal.gross_weight_kg}`
-                              : '-'}
-                          </td>
-                          <td className="py-2.5 px-3 text-right">
-                            {receiptModal.deduction_kg > 0 ? `${receiptModal.deduction_kg}` : '-'}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-semibold">
-                            {receiptModal.net_weight_kg} kg
-                          </td>
-                          <td className="py-2.5 px-3 text-right">
-                            {formatCurrency(receiptModal.rate_per_kg)}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-bold">
-                            {formatCurrency(receiptModal.total_amount)}
-                          </td>
-                        </tr>
+                        {(receiptModal.items && receiptModal.items.length > 0
+                          ? receiptModal.items
+                          : [
+                              {
+                                id: 0,
+                                intake_id: receiptModal.id,
+                                variety: receiptModal.variety,
+                                bunches: receiptModal.bunches,
+                                gross_weight_kg: receiptModal.gross_weight_kg,
+                                deduction_kg: receiptModal.deduction_kg,
+                                net_weight_kg: receiptModal.net_weight_kg,
+                                rate_per_kg: receiptModal.rate_per_kg,
+                                line_total: receiptModal.total_amount,
+                              },
+                            ]
+                        ).map((line, idx) => (
+                          <tr key={`${line.id}-${idx}`} className="even:bg-stone-50/70">
+                            <td className="py-2.5 px-3 font-medium text-stone-900">
+                              {line.variety}
+                            </td>
+                            <td className="py-2.5 px-3 text-right">{line.bunches || '-'}</td>
+                            <td className="py-2.5 px-3 text-right">
+                              {line.gross_weight_kg > 0 ? `${line.gross_weight_kg}` : '-'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right">
+                              {line.deduction_kg > 0 ? `${line.deduction_kg}` : '-'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-semibold">
+                              {line.net_weight_kg} kg
+                            </td>
+                            <td className="py-2.5 px-3 text-right">
+                              {formatCurrency(line.rate_per_kg)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-bold">
+                              {formatCurrency(line.line_total)}
+                            </td>
+                          </tr>
+                        ))}
                       </tbody>
+                      {receiptModal.items && receiptModal.items.length > 1 && (
+                        <tfoot>
+                          <tr className="bg-emerald-50 font-bold text-emerald-950 border-t border-emerald-200">
+                            <td className="py-2 px-3">
+                              Total ({receiptModal.items.length} varieties)
+                            </td>
+                            <td className="py-2 px-3 text-right">{receiptModal.bunches || '-'}</td>
+                            <td className="py-2 px-3 text-right">
+                              {receiptModal.gross_weight_kg > 0
+                                ? `${receiptModal.gross_weight_kg}`
+                                : '-'}
+                            </td>
+                            <td className="py-2 px-3 text-right">
+                              {receiptModal.deduction_kg > 0
+                                ? `${receiptModal.deduction_kg}`
+                                : '-'}
+                            </td>
+                            <td className="py-2 px-3 text-right">
+                              {receiptModal.net_weight_kg} kg
+                            </td>
+                            <td className="py-2 px-3 text-right">-</td>
+                            <td className="py-2 px-3 text-right">
+                              {formatCurrency(receiptModal.total_amount)}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      )}
                     </table>
                   </div>
 

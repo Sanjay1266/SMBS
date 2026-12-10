@@ -581,6 +581,48 @@ describe('SMBS Agro-Shop Full-Stack API', () => {
     assert.equal(searchByDateAndName.data.intakes.length, 1);
     assert.equal(searchByDateAndName.data.intakes[0].total_amount, 600);
 
+    // Multi-variety bill creation & editing an existing bill (updating items + net value + bana_credit)
+    const multiVarietyBill = await api('/api/banana/intakes', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        bill_date: '2026-12-03',
+        receipt_no: 'BAN-MULTI-001',
+        payment_method: 'BANA_CREDIT',
+        items: [
+          { variety: 'Poovan', bunches: 5, gross_weight_kg: 33, deduction_kg: 3, rate_per_kg: 30 }, // 30 kg * 30 = 900
+          { variety: 'Nendran', bunches: 4, net_weight_kg: 20, rate_per_kg: 45 }, // 20 kg * 45 = 900
+        ],
+      }),
+    });
+    assert.equal(multiVarietyBill.status, 201);
+    assert.equal(multiVarietyBill.data.intake.items.length, 2);
+    assert.equal(multiVarietyBill.data.intake.net_weight_kg, 50);
+    assert.equal(multiVarietyBill.data.intake.total_amount, 1800);
+    // Previous bana_credit was 400 + 600 (BAN-CUSTOM-001) = 1000, now +1800 = 2800
+    assert.equal(multiVarietyBill.data.customer.bana_credit, 2800);
+
+    // Edit BAN-MULTI-001: adjust second line Nendran net_weight from 20 -> 10 (bill shrinks 1800 -> 1350, -450 bana_credit)
+    const editedMultiBill = await api(`/api/banana/intakes/${multiVarietyBill.data.intake.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        customer_id: customer.id,
+        bill_date: '2026-12-03',
+        receipt_no: 'BAN-MULTI-001-REV',
+        payment_method: 'BANA_CREDIT',
+        items: [
+          { variety: 'Poovan', bunches: 5, gross_weight_kg: 33, deduction_kg: 3, rate_per_kg: 30 }, // 900
+          { variety: 'Nendran', bunches: 2, net_weight_kg: 10, rate_per_kg: 45 }, // 450
+        ],
+      }),
+    });
+    assert.equal(editedMultiBill.status, 200);
+    assert.equal(editedMultiBill.data.intake.receipt_no, 'BAN-MULTI-001-REV');
+    assert.equal(editedMultiBill.data.intake.items.length, 2);
+    assert.equal(editedMultiBill.data.intake.net_weight_kg, 40);
+    assert.equal(editedMultiBill.data.intake.total_amount, 1350);
+    assert.equal(editedMultiBill.data.customer.bana_credit, 2350);
+
     // 9. Verify product image_url update and DB-backed search suggestions
     const imgUpdate = await api(`/api/products/${product.id}`, {
       method: 'PUT',

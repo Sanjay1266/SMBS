@@ -35,6 +35,7 @@ const PG_ID_INSERT_TABLES = new Set([
   'sale_items',
   'customer_payments',
   'banana_intakes',
+  'banana_intake_items',
   'banana_settlements',
 ]);
 
@@ -226,17 +227,31 @@ function createSqliteAdapter(dbPathOverride) {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS banana_intake_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      intake_id INTEGER NOT NULL REFERENCES banana_intakes(id) ON DELETE CASCADE,
+      variety TEXT NOT NULL DEFAULT 'Banana',
+      bunches INTEGER NOT NULL DEFAULT 0 CHECK (bunches >= 0),
+      gross_weight_kg REAL NOT NULL DEFAULT 0 CHECK (gross_weight_kg >= 0),
+      deduction_kg REAL NOT NULL DEFAULT 0 CHECK (deduction_kg >= 0),
+      net_weight_kg REAL NOT NULL CHECK (net_weight_kg > 0),
+      rate_per_kg REAL NOT NULL CHECK (rate_per_kg > 0),
+      line_total REAL NOT NULL CHECK (line_total >= 0)
+    );
+
     CREATE TABLE IF NOT EXISTS banana_settlements (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
       settlement_type TEXT NOT NULL CHECK (settlement_type IN ('DEBT_OFFSET', 'CASH_PAYOUT', 'GPAY_PAYOUT')),
       amount REAL NOT NULL CHECK (amount > 0),
       sale_id INTEGER REFERENCES sales(id) ON DELETE SET NULL,
+      intake_id INTEGER REFERENCES banana_intakes(id) ON DELETE SET NULL,
       note TEXT NOT NULL DEFAULT '',
       created_by INTEGER REFERENCES admins(id),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE INDEX IF NOT EXISTS idx_banana_intake_items_intake ON banana_intake_items(intake_id);
     CREATE INDEX IF NOT EXISTS idx_banana_intakes_customer ON banana_intakes(customer_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_banana_intakes_bill_date ON banana_intakes(bill_date DESC);
     CREATE INDEX IF NOT EXISTS idx_banana_intakes_created_at ON banana_intakes(created_at DESC);
@@ -261,6 +276,10 @@ function createSqliteAdapter(dbPathOverride) {
   const bananaCols = sqliteDb.prepare('PRAGMA table_info(banana_intakes)').all();
   if (!bananaCols.some((c) => c.name === 'bill_date')) {
     sqliteDb.exec("ALTER TABLE banana_intakes ADD COLUMN bill_date TEXT NOT NULL DEFAULT '';");
+  }
+  const bananaSettleCols = sqliteDb.prepare('PRAGMA table_info(banana_settlements)').all();
+  if (!bananaSettleCols.some((c) => c.name === 'intake_id')) {
+    sqliteDb.exec('ALTER TABLE banana_settlements ADD COLUMN intake_id INTEGER;');
   }
   sqliteDb.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_aadhaar_unique

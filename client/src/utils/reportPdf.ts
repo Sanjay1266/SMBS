@@ -660,12 +660,30 @@ export function exportBananaReceiptPdf({
   doc.setTextColor(28, 25, 23);
   doc.text('1. Banana Weight & Rate Calculation', margin, y);
 
+  const pdfItems =
+    intake.items && intake.items.length > 0
+      ? intake.items
+      : [
+          {
+            id: 0,
+            intake_id: intake.id,
+            variety: intake.variety || 'Banana',
+            bunches: intake.bunches || 0,
+            gross_weight_kg: intake.gross_weight_kg || 0,
+            deduction_kg: intake.deduction_kg || 0,
+            net_weight_kg: intake.net_weight_kg,
+            rate_per_kg: intake.rate_per_kg,
+            line_total: intake.total_amount,
+          },
+        ];
+
   autoTable(doc, {
     startY: y + 3,
     margin: { left: margin, right: margin },
     theme: 'striped',
     styles: { fontSize: 8.5, cellPadding: 2.6, textColor: [28, 25, 23] },
     headStyles: { fillColor: [6, 95, 70], textColor: [255, 255, 255], fontStyle: 'bold' },
+    footStyles: { fillColor: [236, 253, 245], textColor: [6, 95, 70], fontStyle: 'bold' },
     columnStyles: {
       1: { halign: 'right' },
       2: { halign: 'right' },
@@ -675,17 +693,29 @@ export function exportBananaReceiptPdf({
       6: { halign: 'right', fontStyle: 'bold' },
     },
     head: [['Variety', 'Bunches', 'Gross (kg)', 'Tare (kg)', 'Net Wt (kg)', 'Rate / kg', 'Total Value']],
-    body: [
-      [
-        intake.variety || 'Banana',
-        String(intake.bunches || 0),
-        intake.gross_weight_kg > 0 ? `${intake.gross_weight_kg}` : '-',
-        intake.deduction_kg > 0 ? `${intake.deduction_kg}` : '-',
-        `${intake.net_weight_kg} kg`,
-        formatPdfRs(intake.rate_per_kg),
-        formatPdfRs(intake.total_amount),
-      ],
-    ],
+    body: pdfItems.map((line) => [
+      line.variety || 'Banana',
+      String(line.bunches || 0),
+      line.gross_weight_kg > 0 ? `${line.gross_weight_kg}` : '-',
+      line.deduction_kg > 0 ? `${line.deduction_kg}` : '-',
+      `${line.net_weight_kg} kg`,
+      formatPdfRs(line.rate_per_kg),
+      formatPdfRs(line.line_total),
+    ]),
+    foot:
+      pdfItems.length > 1
+        ? [
+            [
+              `TOTAL (${pdfItems.length} varieties)`,
+              String(intake.bunches || 0),
+              intake.gross_weight_kg > 0 ? `${intake.gross_weight_kg}` : '-',
+              intake.deduction_kg > 0 ? `${intake.deduction_kg}` : '-',
+              `${intake.net_weight_kg} kg`,
+              '-',
+              formatPdfRs(intake.total_amount),
+            ],
+          ]
+        : undefined,
   });
 
   const afterItemsY =
